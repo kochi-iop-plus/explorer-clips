@@ -1,0 +1,7 @@
+test/**
+.github/**
+.gitignore
+.vscode-test/**
+node_modules/**
+*.vsix
+media/icon.py

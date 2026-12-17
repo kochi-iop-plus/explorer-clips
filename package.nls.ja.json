@@ -1,0 +1,20 @@
+{
+  "displayName": "Explorer Clips",
+  "description": "作業中のフォルダやファイルを、エクスプローラー内の「クリップ」欄に固定表示します。いま作業中のものは常に先頭に出ます。",
+  "view": "クリップ",
+  "category": "クリップ",
+  "welcome": "ツリーでフォルダを右クリックし「クリップに追加」を選ぶか、ここへドラッグしてください。\n[フォルダーを選ぶ](command:explorerClips.addPick)",
+  "welcomeEmpty": "クリップを使うには、先にフォルダーを開いてください。\n[フォルダーを開く](command:vscode.openFolder)",
+  "add": "クリップに追加",
+  "addPick": "フォルダーを選んでクリップに追加...",
+  "setCurrent": "作業中にする（先頭へ）",
+  "clearCurrent": "作業中を解除",
+  "reveal": "ツリーで表示",
+  "terminal": "ターミナルで開く",
+  "copyPath": "パスをコピー",
+  "copyRelativePath": "相対パスをコピー",
+  "rename": "表示名を変更...",
+  "remove": "クリップから外す",
+  "refresh": "再読み込み",
+  "editFile": "clips.json を編集"
+}

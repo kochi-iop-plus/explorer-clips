@@ -1,0 +1,20 @@
+{
+  "displayName": "Explorer Clips",
+  "description": "Pin the folders and files you are working on to a Clips view inside the Explorer, with your current one always on top.",
+  "view": "Clips",
+  "category": "Clips",
+  "welcome": "Right-click a folder in the Explorer and choose \"Add to Clips\", or drag it here.\n[Choose a Folder](command:explorerClips.addPick)",
+  "welcomeEmpty": "Open a folder to start using Clips.\n[Open Folder](command:vscode.openFolder)",
+  "add": "Add to Clips",
+  "addPick": "Add Folder to Clips...",
+  "setCurrent": "Set as Current (Move to Top)",
+  "clearCurrent": "Unset as Current",
+  "reveal": "Reveal in Explorer Tree",
+  "terminal": "Open in Integrated Terminal",
+  "copyPath": "Copy Path",
+  "copyRelativePath": "Copy Relative Path",
+  "rename": "Change Display Name...",
+  "remove": "Remove from Clips",
+  "refresh": "Refresh",
+  "editFile": "Edit clips.json"
+}
