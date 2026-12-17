@@ -11,7 +11,7 @@ Working in a repository with a hundred folders, but only using three of them thi
 - **Lives in the Explorer.** No extra icon in the Activity Bar. Expand a pinned folder and open its files right there.
 - **Current folder first.** Click the star and that item moves to the top and stays there.
 - **Drag and drop.** Drag items in from the Explorer, and drag to reorder.
-- **Right-click menu.** Reveal in the Explorer tree, open in a terminal, copy the path, change the display name.
+- **Right-click menu.** Reveal in the Explorer tree, open in a terminal, download (when connected to a remote machine), copy the path, change the display name.
 - **Light on large repositories.** Only the folders you expand in the view are read and watched.
 
 ## Getting started
@@ -35,6 +35,7 @@ Working in a repository with a hundred folders, but only using three of them thi
 2. 欄は最初、エクスプローラーの一番下に出ます。見出しの「クリップ」をフォルダツリーの上へドラッグしてください。位置は VS Code が覚えます。
 
 - 欄の中でフォルダを展開し、ファイルを直接開けます。並べ替えはドラッグです。
+- SSH などで別のマシンにつないでいるときは、右クリックからダウンロードできます。
 - 内容は `.vscode/clips.json` に保存されます。チームで共有するならコミットし、自分だけで使うなら `.gitignore` に加えてください。
 - ファイルの新規作成・改名・削除は、「ツリーで表示」で移ってから行います。
 - データの収集や外部との通信は行いません。

@@ -217,6 +217,22 @@ function activate(context) {
     if (!vscode.workspace.getWorkspaceFolder(uri)) { vscode.window.showInformationMessage(t('Clips: this item is outside the opened folders, so it cannot be shown in the tree.')); return; }
     return vscode.commands.executeCommand('revealInExplorer', uri);
   });
+  // The built-in download takes no arguments and acts on the Explorer selection, or on
+  // every root when nothing is selected. Select the item first, and refuse items the
+  // Explorer tree cannot select so that nothing else is downloaded by mistake.
+  reg('download', async (n) => {
+    const uri = vscode.Uri.file(n.abs);
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!folder) { vscode.window.showInformationMessage(t('Clips: this item is outside the opened folders, so it cannot be downloaded from here.')); return; }
+    if (isDir(n.abs) === null) throw new Error(t('Not found: {0}', n.abs));
+    const excluded = makeExcluder(vscode.workspace.getConfiguration('files', uri).get('exclude'));
+    if (path.relative(folder.uri.fsPath, n.abs).split(path.sep).some(excluded)) {
+      vscode.window.showInformationMessage(t('Clips: this item is hidden by files.exclude, so it cannot be downloaded from here.'));
+      return;
+    }
+    await vscode.commands.executeCommand('revealInExplorer', uri);
+    await vscode.commands.executeCommand('explorer.download');
+  });
   reg('terminal', (n) => vscode.window.createTerminal({ name: n.name || path.basename(n.abs), cwd: n.dir ? n.abs : path.dirname(n.abs) }).show());
   reg('copyPath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.abs).join('\n')));
   reg('copyRelativePath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.store.toStored(x.abs)).join('\n')));

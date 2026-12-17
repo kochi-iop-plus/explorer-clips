@@ -56,6 +56,20 @@ exports.run = async () => {
   await run('remove', await root('src/api'));
   assert.deepEqual(saved(app), ['src', 'README.md', 'docs']);
 
+  // Download refuses items the Explorer tree cannot select, before the built-in command runs.
+  await vscode.workspace.getConfiguration('files').update('exclude', { '**/docs': true }, vscode.ConfigurationTarget.Workspace);
+  const shown = [];
+  const orig = vscode.window.showInformationMessage;
+  vscode.window.showInformationMessage = (m) => { shown.push(m); return Promise.resolve(); };
+  try {
+    await run('download', await root('docs'));
+    await run('download', { abs: path.dirname(app), clip: '..', dir: true });
+  } finally { vscode.window.showInformationMessage = orig; }
+  assert.equal(shown.length, 2, JSON.stringify(shown));
+  assert.match(shown[0], /files\.exclude/);
+  assert.match(shown[1], /outside/);
+  await vscode.workspace.getConfiguration('files').update('exclude', undefined, vscode.ConfigurationTarget.Workspace);
+
   await vscode.commands.executeCommand('explorerClips.focus');
   if (process.env.SHOT) {
     await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');

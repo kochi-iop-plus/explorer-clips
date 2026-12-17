@@ -11,6 +11,7 @@
   "clearCurrent": "Unset as Current",
   "reveal": "Reveal in Explorer Tree",
   "terminal": "Open in Integrated Terminal",
+  "download": "Download...",
   "copyPath": "Copy Path",
   "copyRelativePath": "Copy Relative Path",
   "rename": "Change Display Name...",

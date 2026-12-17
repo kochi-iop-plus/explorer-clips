@@ -11,5 +11,7 @@
   "Add to Clips": "クリップに追加",
   "Change Display Name": "表示名を変更",
   "The file or folder itself is not renamed. Leave empty to restore the original name.": "実際のファイル名やフォルダ名は変わりません。空にすると元の名前に戻ります。",
-  "Clips: this item is outside the opened folders, so it cannot be shown in the tree.": "クリップ: 開いているフォルダの外にあるため、ツリーには表示できません。"
+  "Clips: this item is outside the opened folders, so it cannot be shown in the tree.": "クリップ: 開いているフォルダの外にあるため、ツリーには表示できません。",
+  "Clips: this item is outside the opened folders, so it cannot be downloaded from here.": "クリップ: 開いているフォルダの外にあるため、ここからはダウンロードできません。",
+  "Clips: this item is hidden by files.exclude, so it cannot be downloaded from here.": "クリップ: files.exclude で隠れているため、ここからはダウンロードできません。"
 }

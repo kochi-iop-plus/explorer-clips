@@ -11,6 +11,7 @@
   "clearCurrent": "作業中を解除",
   "reveal": "ツリーで表示",
   "terminal": "ターミナルで開く",
+  "download": "ダウンロード...",
   "copyPath": "パスをコピー",
   "copyRelativePath": "相対パスをコピー",
   "rename": "表示名を変更...",
