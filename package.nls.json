@@ -18,5 +18,7 @@
   "remove": "Remove from Clips",
   "refresh": "Refresh",
   "editFile": "Edit clips.json",
-  "thumbnails": "Show Thumbnails"
+  "thumbnails": "Show Thumbnails",
+  "previousImage": "Previous Image (Thumbnails)",
+  "nextImage": "Next Image (Thumbnails)"
 }

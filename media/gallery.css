@@ -19,6 +19,8 @@ header button:hover { background: var(--vscode-button-secondaryHoverBackground);
   border: 1px solid transparent; border-radius: 4px; cursor: pointer;
 }
 .tile:hover { background: var(--vscode-list-hoverBackground); }
+.tile.current { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); border-color: var(--vscode-focusBorder); }
+.tile.current .dir { color: inherit; }
 .tile:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .img {
   height: var(--tile); display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 2px;

@@ -18,5 +18,7 @@
   "remove": "クリップから外す",
   "refresh": "再読み込み",
   "editFile": "clips.json を編集",
-  "thumbnails": "サムネイル一覧"
+  "thumbnails": "サムネイル一覧",
+  "previousImage": "前の画像（サムネイル一覧）",
+  "nextImage": "次の画像（サムネイル一覧）"
 }

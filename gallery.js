@@ -15,6 +15,8 @@ const MAX_IMAGES = 2000;
 const CACHE_BYTES = 200 * 1024 * 1024;
 const PIXEL_BUDGET = 60e6; // pixels being decoded at once, across all workers
 const IDLE_MS = 30000;
+const IMAGE_EDITOR = 'imagePreview.previewEditor'; // VS Code's built-in image view
+const CTX_SHOWN = 'explorerClips.galleryImage'; // the active editor shows an image opened from a grid
 
 // Runs makeThumb jobs on a few worker threads. Jobs asked for last run first, so the tiles
 // on screen fill in before the ones scrolled past.
@@ -123,6 +125,9 @@ class Gallery {
     this.cacheDir = path.join(context.globalStorageUri.fsPath, `thumbs-v${T.GEN}`);
     this.pool = new Pool(Math.max(1, Math.min(4, os.cpus().length - 1)));
     this.panels = new Map(); // folder -> GalleryPanel
+    this.shown = new Map(); // fsPath of an image opened from a grid, while its tab is open -> { gp, id, replace }
+    this.stepping = Promise.resolve();
+    this.pending = 0;
     this.pruned = false;
     this.written = 0;
     this.pruning = undefined;
@@ -144,8 +149,55 @@ class Gallery {
     if (!this.pruned) { this.pruned = true; setTimeout(() => this.prune().catch(() => {}), 5000); }
     const p = new GalleryPanel(this, folder);
     this.panels.set(folder, p);
-    p.panel.onDidDispose(() => this.panels.delete(folder));
+    p.panel.onDidDispose(() => {
+      this.panels.delete(folder);
+      for (const [k, v] of this.shown) if (v.gp === p) this.shown.delete(k);
+      this.updateContext();
+    });
     return p;
+  }
+
+  // The image in the active editor group, when VS Code's image view shows it.
+  activeImage() {
+    const g = vscode.window.tabGroups.activeTabGroup;
+    const tab = g && g.activeTab;
+    const input = tab && tab.input;
+    if (!(input instanceof vscode.TabInputCustom) || input.viewType !== IMAGE_EDITOR || input.uri.scheme !== 'file') return null;
+    return { fsPath: input.uri.fsPath, column: g.viewColumn };
+  }
+
+  // Forgets images whose tab closed, so opening the same file elsewhere later is not ours.
+  onTabsChanged(e) {
+    // Only the files of the closed tabs: when a preview tab is replaced, the closed event can come
+    // before the new tab is listed, so recounting all open tabs would drop the new image too.
+    if (e && e.closed && e.closed.length) {
+      const open = new Set(vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((x) => x.input && x.input.uri && x.input.uri.fsPath).filter(Boolean));
+      for (const x of e.closed) {
+        const k = x.input && x.input.uri && x.input.uri.fsPath;
+        if (k && !open.has(k)) this.shown.delete(k);
+      }
+    }
+    this.updateContext();
+  }
+
+  // Sets the context key the Left/Right keybindings depend on.
+  updateContext() {
+    const a = this.activeImage();
+    const on = !!(a && this.shown.has(a.fsPath));
+    if (on !== this.ctx) { this.ctx = on; vscode.commands.executeCommand('setContext', CTX_SHOWN, on); }
+  }
+
+  // Left/Right in VS Code's image view: the previous or next image of the grid it was opened from.
+  // One step at a time, each after the previous image has opened; held-down keys drop the excess.
+  step(dir) {
+    if (this.pending >= 2) return this.stepping;
+    this.pending++;
+    this.stepping = this.stepping.then(async () => {
+      const a = this.activeImage();
+      const e = a && this.shown.get(a.fsPath);
+      if (e && !e.gp.disposed) await e.gp.step(e.id, dir, { viewColumn: a.column, preserveFocus: false, from: a.fsPath });
+    }).catch(() => {}).finally(() => { this.pending--; });
+    return this.stepping;
   }
 
   // Keeps the newest files, up to CACHE_BYTES, and removes older generations of the cache.
@@ -185,6 +237,7 @@ class GalleryPanel {
     this.disposed = false;
     this.truncated = false;
     this.listing = 0;
+    this.current = undefined; // id of the image last opened from this grid
     const media = vscode.Uri.joinPath(gallery.context.extensionUri, 'media');
     this.panel = vscode.window.createWebviewPanel('explorerClips.thumbnails', path.basename(folder) || folder, vscode.ViewColumn.Active, {
       enableScripts: true,
@@ -221,7 +274,7 @@ class GalleryPanel {
 
   async onMessage(m) {
     if (!m || typeof m !== 'object') return;
-    if (m.type === 'ready') return this.list();
+    if (m.type === 'ready') { await this.list(); if (this.current !== undefined) this.post({ type: 'current', id: this.current }); return; }
     if (m.type === 'refresh') return this.list();
     if (m.type === 'recursive') { this.recursive = !!m.value; this.watch(); return this.list(); }
     if (m.type === 'need' && Array.isArray(m.ids)) {
@@ -232,12 +285,48 @@ class GalleryPanel {
       return;
     }
     if (m.type === 'open' && typeof m.id === 'string') {
-      const it = this.items.get(m.id); // only files this panel listed can be opened
-      if (!it) return;
-      const col = this.panel.viewColumn;
-      const viewColumn = col && col < vscode.ViewColumn.Nine ? col + 1 : vscode.ViewColumn.Beside;
-      await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(it.abs), { viewColumn, preview: !m.pin, preserveFocus: !m.pin });
+      if (!this.items.has(m.id)) return; // only files this panel listed can be opened
+      return this.show(m.id, { viewColumn: this.besideColumn(), preview: !m.pin, preserveFocus: !m.pin });
     }
+    if (m.type === 'step' && (m.dir === 1 || m.dir === -1) && this.current !== undefined) {
+      const it = this.items.get(this.current);
+      return this.step(this.current, m.dir, { viewColumn: this.besideColumn(), preserveFocus: true, from: it && it.abs });
+    }
+  }
+
+  besideColumn() {
+    const col = this.panel.viewColumn;
+    return col && col < vscode.ViewColumn.Nine ? col + 1 : vscode.ViewColumn.Beside;
+  }
+
+  async show(id, { viewColumn, preview = true, preserveFocus, from }) {
+    const it = this.items.get(id);
+    if (!it) return;
+    this.current = id;
+    this.gallery.shown.set(it.abs, { gp: this, id, replace: preview });
+    this.post({ type: 'current', id });
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(it.abs), { viewColumn, preview, preserveFocus });
+    // With workbench.editor.enablePreview off, every open makes a lasting tab: close the one the step
+    // came from, unless it was pinned on purpose (Ctrl/Cmd+click).
+    const prev = from && from !== it.abs && this.gallery.shown.get(from);
+    if (prev && prev.replace) {
+      const g = vscode.window.tabGroups.all.find((x) => x.viewColumn === viewColumn);
+      const tab = g && g.tabs.find((x) => x.input instanceof vscode.TabInputCustom && x.input.uri.fsPath === from);
+      if (tab) await vscode.window.tabGroups.close(tab, true);
+    }
+    this.gallery.updateContext();
+  }
+
+  // The previous or next image in the grid's order; stops at either end.
+  async step(id, dir, opts) {
+    const ids = [...this.items.keys()];
+    const i = ids.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) {
+      vscode.window.setStatusBarMessage(`$(file-media) ${dir > 0 ? t('Last image') : t('First image')}`, 2000);
+      return;
+    }
+    await this.show(ids[j], opts);
   }
 
   keyOf(id) { const it = this.items.get(id); return it && T.cacheKey(it.abs, it.size, it.mtimeMs); }
@@ -315,8 +404,12 @@ class GalleryPanel {
       return [id, o && o.abs === f.abs && o.size === f.size && o.mtimeMs === f.mtimeMs ? o : f];
     }));
     this.truncated = truncated;
+    if (this.current !== undefined && !this.items.has(this.current)) this.current = undefined;
+    for (const [k, v] of this.gallery.shown) if (v.gp === this && this.items.get(v.id)?.abs !== k) this.gallery.shown.delete(k);
+    this.gallery.updateContext();
     this.post({
       type: 'list', recursive: this.recursive, truncated,
+      current: this.current,
       items: [...this.items].map(([id, f]) => ({ id, name: path.basename(f.abs), dir: path.dirname(id) === '.' ? '' : path.dirname(id), size: f.size, v: `${f.size}-${f.mtimeMs}` })),
     });
   }
@@ -339,4 +432,4 @@ class GalleryPanel {
   }
 }
 
-module.exports = { Gallery, Pool };
+module.exports = { Gallery, Pool, CTX_SHOWN, IMAGE_EDITOR };

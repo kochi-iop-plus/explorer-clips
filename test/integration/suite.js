@@ -103,6 +103,77 @@ exports.run = async () => {
   const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => [g.viewColumn, t.input && t.input.uri && path.basename(t.input.uri.fsPath)]));
   assert(tabs.some(([c, n]) => n === 'photo.jpg' && c === gp.panel.viewColumn + 1), JSON.stringify(tabs));
   assert(!tabs.some(([, n]) => n === 'index.js'), JSON.stringify(tabs));
+  // Left/Right move through the grid's images, from the grid and from VS Code's image view.
+  const active = () => { const tab = vscode.window.tabGroups.activeTabGroup.activeTab; return tab && tab.input && tab.input.uri && path.basename(tab.input.uri.fsPath); };
+  const shownIn = () => { const g = vscode.window.tabGroups.all.find((x) => x.viewColumn === gp.panel.viewColumn + 1); return g && g.activeTab && path.basename(g.activeTab.input.uri.fsPath); };
+  const until = async (f, want) => { for (let i = 0; i < 40 && f() !== want; i++) await sleep(150); return f(); };
+  const imgTab = vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((x) => x.input && x.input.uri && path.basename(x.input.uri.fsPath) === 'photo.jpg');
+  assert(imgTab.input instanceof vscode.TabInputCustom && imgTab.input.viewType === 'imagePreview.previewEditor', 'image view is not the custom editor this relies on');
+  await gp.onMessage({ type: 'step', dir: 1 }); // from the grid, focus stays there
+  assert.equal(await until(shownIn, 'small.png'), 'small.png');
+  assert.equal(gp.current, 'small.png');
+  await gp.onMessage({ type: 'open', id: 'big.png', pin: false });
+  await gp.show('big.png', { viewColumn: gp.panel.viewColumn + 1, preserveFocus: false }); // focus the image view
+  assert.equal(await until(active, 'big.png'), 'big.png');
+  for (let i = 0; i < 20 && !gallery.ctx; i++) await sleep(150);
+  assert.equal(gallery.ctx, true);
+  const key = (k) => require('child_process').execFileSync('xdotool', ['key', k]);
+  key('Right'); assert.equal(await until(active, 'broken.png'), 'broken.png', 'Right did not move to the next image');
+  const dbg = () => JSON.stringify({ ctx: gallery.ctx, active: active(), cur: gp.current, shown: [...gallery.shown.keys()].map((k) => path.basename(k)), groups: vscode.window.tabGroups.all.map((g) => [g.viewColumn, g.isActive, g.tabs.map((x) => x.label)]) });
+  key('Left'); assert.equal(await until(active, 'big.png'), 'big.png', 'Left did not move back ' + dbg());
+  key('Left'); await sleep(800); assert.equal(active(), 'big.png'); // first image: stays
+  const groups = vscode.window.tabGroups.all.length;
+  for (const k of ['Right', 'Right', 'Right']) { key(k); await sleep(400); }
+  assert.equal(await until(active, 'photo.jpg'), 'photo.jpg');
+  assert.equal(vscode.window.tabGroups.all.length, groups, 'stepping opened a new editor group');
+  assert.equal(gp.current, 'photo.jpg');
+  // Focus outside the editor area (the Explorer tree): Right is not taken over.
+  await vscode.commands.executeCommand('workbench.explorer.fileView.focus');
+  await sleep(500);
+  key('Right'); await sleep(800);
+  assert.equal(shownIn(), 'photo.jpg', 'Right was taken over while the Explorer had focus');
+  // Held-down keys: no pile-up, ends on a listed image, one tab in the image group.
+  await gp.show('big.png', { viewColumn: gp.panel.viewColumn + 1, preserveFocus: false });
+  await until(active, 'big.png');
+  for (let i = 0; i < 6; i++) key('Right');
+  await sleep(2500);
+  assert(gp.items.has(gp.current) && active() === path.basename(gp.current), `${active()} vs ${gp.current}`);
+  const imgGroup = () => vscode.window.tabGroups.all.find((x) => x.viewColumn === gp.panel.viewColumn + 1);
+  assert.equal(imgGroup().tabs.length, 1, JSON.stringify(imgGroup().tabs.map((x) => x.label)));
+  // With preview tabs turned off, stepping still leaves one tab.
+  await vscode.workspace.getConfiguration('workbench.editor').update('enablePreview', false, vscode.ConfigurationTarget.Global);
+  await gp.show('big.png', { viewColumn: gp.panel.viewColumn + 1, preserveFocus: false });
+  await until(active, 'big.png');
+  for (const want of ['broken.png', 'huge.png', 'photo.jpg']) { key('Right'); assert.equal(await until(active, want), want); }
+  await sleep(500);
+  assert.deepEqual(imgGroup().tabs.map((x) => x.label), ['photo.jpg']);
+  await vscode.workspace.getConfiguration('workbench.editor').update('enablePreview', undefined, vscode.ConfigurationTarget.Global);
+  // Closing the tab forgets it: the same file opened another way is not ours.
+  await vscode.window.tabGroups.close(imgGroup().tabs[0]);
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(img, 'photo.jpg')));
+  await sleep(500);
+  assert.equal(active(), 'photo.jpg');
+  assert.equal(gallery.ctx, false, 'a reopened image was still treated as opened from the grid');
+  // The current image leaves the list (subfolders turned off): highlight and keys let go.
+  await gp.show('sub/deep.svg', { viewColumn: gp.panel.viewColumn + 1, preserveFocus: false });
+  await until(active, 'deep.svg');
+  assert.equal(gallery.ctx, true);
+  await gp.onMessage({ type: 'recursive', value: false });
+  assert.equal(gp.current, undefined);
+  assert.equal(gallery.ctx, false);
+
+  // An image not opened from a grid: the keys are not ours.
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(img, 'sub', 'deep.svg')));
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(app, 'src', 'file2.js')));
+  await sleep(500);
+  assert.equal(gallery.ctx, false);
+  await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(img, 'sub', 'deep.svg')));
+  await sleep(500);
+  assert.equal(active(), 'deep.svg');
+  assert.equal(gallery.ctx, false); // opened outside the grid
+  key('Right'); await sleep(800);
+  assert.equal(active(), 'deep.svg', 'Right acted on an image not opened from a grid');
+
   if (process.env.SHOT_GRID) {
     gp.panel.reveal(gp.panel.viewColumn);
     await sleep(2500);

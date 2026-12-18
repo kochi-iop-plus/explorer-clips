@@ -60,7 +60,23 @@
     return el;
   }
 
+  let current;
+  const markCurrent = (scroll) => {
+    for (const el of grid.querySelectorAll('.tile.current')) el.classList.remove('current');
+    const t = current !== undefined && tiles.get(current);
+    if (t) { t.el.classList.add('current'); if (scroll) t.el.scrollIntoView({ block: 'nearest' }); }
+  };
+  // Left/Right move through the images once one is open; the size slider keeps its own arrows.
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    if (current === undefined || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.target instanceof HTMLInputElement) return;
+    ev.preventDefault();
+    vscode.postMessage({ type: 'step', dir: ev.key === 'ArrowRight' ? 1 : -1 });
+  });
+
   window.addEventListener('message', ({ data: m }) => {
+    if (m.type === 'current') { current = m.id; markCurrent(true); return; }
     if (m.type === 'list') {
       sub.checked = m.recursive;
       const next = new Map();
@@ -76,6 +92,8 @@
       for (const [id, t] of tiles) if (!next.has(id)) io.unobserve(t.el);
       tiles = next;
       grid.replaceChildren(frag);
+      current = m.current; // relisting does not move the scroll position
+      markCurrent(false);
       const n = m.items.length;
       status.textContent = !n ? S.empty : m.truncated ? S.truncated : S.count.replace('{0}', String(n));
       grid.classList.toggle('none', !n);

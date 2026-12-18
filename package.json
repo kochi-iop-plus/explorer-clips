@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -75,6 +75,16 @@
         "title": "%thumbnails%",
         "category": "%category%",
         "icon": "$(file-media)"
+      },
+      {
+        "command": "explorerClips.previousImage",
+        "title": "%previousImage%",
+        "category": "%category%"
+      },
+      {
+        "command": "explorerClips.nextImage",
+        "title": "%nextImage%",
+        "category": "%category%"
       },
       {
         "command": "explorerClips.download",
@@ -282,9 +292,29 @@
         {
           "command": "explorerClips.download",
           "when": "false"
+        },
+        {
+          "command": "explorerClips.previousImage",
+          "when": "explorerClips.galleryImage"
+        },
+        {
+          "command": "explorerClips.nextImage",
+          "when": "explorerClips.galleryImage"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "explorerClips.previousImage",
+        "key": "left",
+        "when": "editorAreaFocus && !textInputFocus && activeCustomEditorId == 'imagePreview.previewEditor' && explorerClips.galleryImage"
+      },
+      {
+        "command": "explorerClips.nextImage",
+        "key": "right",
+        "when": "editorAreaFocus && !textInputFocus && activeCustomEditorId == 'imagePreview.previewEditor' && explorerClips.galleryImage"
+      }
+    ]
   },
   "icon": "media/icon.png",
   "keywords": [

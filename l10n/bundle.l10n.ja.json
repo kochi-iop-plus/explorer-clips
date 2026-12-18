@@ -22,5 +22,7 @@
   "Reading the folder...": "フォルダを読み込み中...",
   "Showing the first {0} images.": "最初の {0} 枚だけを表示しています。",
   "{0} images": "{0} 枚",
-  "Too large to preview here. Click to open.": "大きすぎるためここでは表示しません。クリックで開きます。"
+  "Too large to preview here. Click to open.": "大きすぎるためここでは表示しません。クリックで開きます。",
+  "Last image": "最後の画像です",
+  "First image": "最初の画像です"
 }

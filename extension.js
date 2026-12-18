@@ -235,7 +235,11 @@ function activate(context) {
     await vscode.commands.executeCommand('explorer.download');
   });
   const gallery = new Gallery(context);
-  context.subscriptions.push(gallery);
+  context.subscriptions.push(gallery,
+    vscode.window.tabGroups.onDidChangeTabs((ev) => gallery.onTabsChanged(ev)),
+    vscode.window.tabGroups.onDidChangeTabGroups(() => gallery.updateContext()));
+  reg('nextImage', () => gallery.step(1));
+  reg('previousImage', () => gallery.step(-1));
   // From a Clips item (has .abs), the Explorer (a Uri), or the Command Palette (asks for a folder)
   reg('thumbnails', async (n) => {
     let folder = n && (n.abs || (n instanceof vscode.Uri && toFsPath(n.toString())));
