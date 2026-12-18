@@ -17,5 +17,6 @@
   "rename": "Change Display Name...",
   "remove": "Remove from Clips",
   "refresh": "Refresh",
-  "editFile": "Edit clips.json"
+  "editFile": "Edit clips.json",
+  "thumbnails": "Show Thumbnails"
 }

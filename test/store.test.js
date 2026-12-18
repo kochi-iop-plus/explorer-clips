@@ -66,7 +66,7 @@ test('Windows paths are stored with forward slashes', () => {
 
 test('every message and title is translated', () => {
   const load = (f) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'));
-  const code = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+  const code = ['extension.js', 'gallery.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
   const used = [...code.matchAll(/\bt\('([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(used)].sort(), Object.keys(load('l10n/bundle.l10n.ja.json')).sort());
   const en = load('package.nls.json');

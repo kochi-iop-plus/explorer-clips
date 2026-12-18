@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --test test/store.test.js",
+    "test": "node --test test/store.test.js test/thumbs.test.js",
     "test:integration": "node test/integration/run.js",
     "package": "npx --yes @vscode/vsce package"
   },
@@ -69,6 +69,12 @@
         "title": "%terminal%",
         "category": "%category%",
         "icon": "$(terminal)"
+      },
+      {
+        "command": "explorerClips.thumbnails",
+        "title": "%thumbnails%",
+        "category": "%category%",
+        "icon": "$(file-media)"
       },
       {
         "command": "explorerClips.download",
@@ -137,6 +143,11 @@
           "command": "explorerClips.add",
           "when": "resourceScheme == file",
           "group": "navigation@50"
+        },
+        {
+          "command": "explorerClips.thumbnails",
+          "when": "explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/",
+          "group": "navigation@51"
         }
       ],
       "editor/title/context": [
@@ -193,6 +204,11 @@
           "command": "explorerClips.add",
           "when": "view == explorerClips && viewItem =~ /^child/",
           "group": "1_clip@2"
+        },
+        {
+          "command": "explorerClips.thumbnails",
+          "when": "view == explorerClips && viewItem =~ /:dir/",
+          "group": "2_open@0"
         },
         {
           "command": "explorerClips.reveal",
@@ -276,7 +292,9 @@
     "pin",
     "favorites",
     "bookmark",
-    "folder"
+    "folder",
+    "thumbnails",
+    "images"
   ],
   "l10n": "./l10n",
   "extensionKind": [
@@ -284,5 +302,9 @@
   ],
   "devDependencies": {
     "@vscode/test-electron": "^2.5.2"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   }
 }

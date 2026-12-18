@@ -3,6 +3,7 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 const { Store, makeExcluder } = require('./store');
+const { Gallery } = require('./gallery');
 
 const { t } = vscode.l10n;
 const VIEW = 'explorerClips';
@@ -233,6 +234,20 @@ function activate(context) {
     await vscode.commands.executeCommand('revealInExplorer', uri);
     await vscode.commands.executeCommand('explorer.download');
   });
+  const gallery = new Gallery(context);
+  context.subscriptions.push(gallery);
+  // From a Clips item (has .abs), the Explorer (a Uri), or the Command Palette (asks for a folder)
+  reg('thumbnails', async (n) => {
+    let folder = n && (n.abs || (n instanceof vscode.Uri && toFsPath(n.toString())));
+    if (!folder) {
+      const first = tree.stores[0];
+      const r = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, defaultUri: first && vscode.Uri.file(first.root), openLabel: t('Show Thumbnails') });
+      if (!r) return;
+      folder = r[0].fsPath;
+    }
+    if (isDir(folder) !== true) throw new Error(t('Not found: {0}', folder));
+    gallery.open(folder);
+  });
   reg('terminal', (n) => vscode.window.createTerminal({ name: n.name || path.basename(n.abs), cwd: n.dir ? n.abs : path.dirname(n.abs) }).show());
   reg('copyPath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.abs).join('\n')));
   reg('copyRelativePath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.store.toStored(x.abs)).join('\n')));
@@ -246,7 +261,7 @@ function activate(context) {
     await vscode.window.showTextDocument(vscode.Uri.file(pick.store.file));
   });
 
-  return { tree }; // used by the integration test
+  return { tree, gallery }; // used by the integration test
 }
 
 module.exports = { activate, deactivate() {} };

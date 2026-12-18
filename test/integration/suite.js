@@ -70,6 +70,47 @@ exports.run = async () => {
   assert.match(shown[1], /outside/);
   await vscode.workspace.getConfiguration('files').update('exclude', undefined, vscode.ConfigurationTarget.Workspace);
 
+  // Thumbnail grid: the webview asks for the tiles it shows; collect what the panel answers.
+  const { gallery } = await ext.activate();
+  const img = path.join(app, 'img');
+  await run('thumbnails', vscode.Uri.file(img));
+  const gp = gallery.panels.get(img);
+  assert(gp, 'panel not opened');
+  const got = {};
+  const post = gp.post.bind(gp);
+  gp.post = (m) => { if (m.type === 'thumb') got[m.id] = m; return post(m); };
+  for (let i = 0; i < 120 && Object.keys(got).length < 5; i++) await sleep(250);
+  assert.deepEqual(Object.keys(got).sort(), ['big.png', 'broken.png', 'huge.png', 'photo.jpg', 'small.png'], JSON.stringify(got));
+  assert.equal(got['huge.png'].kind, 'icon');
+  assert.equal(got['small.png'].kind, 'original');
+  assert.equal(got['broken.png'].kind, 'original'); // decode failed; the worker pool carries on
+  for (const f of ['big.png', 'photo.jpg']) assert.equal(got[f].kind, 'thumb', f);
+  assert.match(got['big.png'].src, /\.png$/); // has transparency
+  assert.match(got['photo.jpg'].src, /\.jpg$/);
+  assert.match(got['small.png'].src, /small\.png\?v/);
+  assert.equal(fs.readdirSync(gallery.cacheDir).filter((f) => !f.endsWith('.tmp')).length, 2);
+
+  // Same folder again: the same panel comes forward.
+  await run('thumbnails', { abs: img, dir: true });
+  assert.equal(gallery.panels.size, 1);
+
+  // Subfolders, then opening: only listed files, beside the grid.
+  await gp.onMessage({ type: 'recursive', value: true });
+  assert(gp.items.has('sub/deep.svg'));
+  await gp.onMessage({ type: 'open', id: '../../library/lib/index.js' });
+  await gp.onMessage({ type: 'open', id: 'photo.jpg' });
+  await sleep(1000);
+  const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => [g.viewColumn, t.input && t.input.uri && path.basename(t.input.uri.fsPath)]));
+  assert(tabs.some(([c, n]) => n === 'photo.jpg' && c === gp.panel.viewColumn + 1), JSON.stringify(tabs));
+  assert(!tabs.some(([, n]) => n === 'index.js'), JSON.stringify(tabs));
+  if (process.env.SHOT_GRID) {
+    gp.panel.reveal(gp.panel.viewColumn);
+    await sleep(2500);
+    require('child_process').execFileSync('import', ['-window', 'root', process.env.SHOT_GRID]);
+  }
+  gp.panel.dispose();
+  assert.equal(gallery.panels.size, 0);
+
   await vscode.commands.executeCommand('explorerClips.focus');
   if (process.env.SHOT) {
     await vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar');
