@@ -21,7 +21,7 @@ const isImage = (name) => IMAGE_EXTS.has(path.extname(name).toLowerCase());
 // Width, height and the facts that decide how a PNG or JPEG is handled, from its first bytes.
 function probe(buf) {
   if (buf.length >= 26 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString('latin1', 12, 16) === 'IHDR') {
-    return { type: 'png', width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    return { type: 'png', width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), interlaced: buf[28] === 1 };
   }
   if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
   const info = { type: 'jpeg', orientation: 1, components: 3 };
@@ -70,6 +70,9 @@ function plan(ext, bytes, info) {
   ext = ext.toLowerCase();
   if (!DECODABLE.has(ext)) return bytes <= MAX_ORIGINAL_BYTES ? 'original' : 'icon';
   if (!info || !info.width || !info.height) return bytes <= MAX_ORIGINAL_BYTES ? 'original' : 'icon';
+  // pngjs inflates interlaced data without a size limit, so a small file can expand to gigabytes.
+  // The browser decodes these safely; they are rare (matplotlib does not interlace).
+  if (info.interlaced) return bytes <= MAX_ORIGINAL_BYTES && info.width * info.height <= MAX_PIXELS ? 'original' : 'icon';
   const px = info.width * info.height;
   if (px > MAX_PIXELS) return 'icon';
   if (bytes < SMALL_BYTES && px <= SMALL_PIXELS) return 'original';

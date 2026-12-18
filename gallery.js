@@ -225,7 +225,7 @@ class GalleryPanel {
     if (m.type === 'refresh') return this.list();
     if (m.type === 'recursive') { this.recursive = !!m.value; this.watch(); return this.list(); }
     if (m.type === 'need' && Array.isArray(m.ids)) {
-      const ids = m.ids.filter((id) => this.items.has(id)).slice(0, 200);
+      const ids = [...new Set(m.ids)].filter((id) => typeof id === 'string' && this.items.has(id)); // at most MAX_IMAGES
       // Bump in reverse so the first id asked for ends up at the front of the queue.
       this.gallery.pool.bump(ids.map((id) => this.keyOf(id)).reverse());
       for (const id of ids.reverse()) this.thumb(id);
@@ -242,7 +242,7 @@ class GalleryPanel {
 
   keyOf(id) { const it = this.items.get(id); return it && T.cacheKey(it.abs, it.size, it.mtimeMs); }
 
-  post(msg) { return this.panel.webview.postMessage(msg); }
+  post(msg) { return this.disposed ? Promise.resolve(false) : this.panel.webview.postMessage(msg); } // the webview getter throws once disposed
 
   async thumb(id) {
     const it = this.items.get(id);
@@ -265,8 +265,10 @@ class GalleryPanel {
       fs.promises.utimes(base + ext, now, now).catch(() => {}); // newest are kept when the cache is pruned
       return reply('thumb', base + ext);
     }
+    if (this.disposed) return;
     let info = null;
     try { info = T.probe(await T.readHead(it.abs)); } catch { /* unreadable */ }
+    if (this.disposed) return; // closed while reading the header: start no decode nobody waits for
     const how = T.plan(path.extname(it.abs), it.size, info);
     if (how !== 'thumb') return reply(how, how === 'original' ? it.abs : undefined);
     this.keys.push(key);

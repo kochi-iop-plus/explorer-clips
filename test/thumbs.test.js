@@ -32,7 +32,9 @@ function tmp(t) {
 }
 
 test('probe reads sizes, components and orientation from the header only', () => {
-  assert.deepEqual(T.probe(png(300, 200, () => [0, 0, 0, 255])), { type: 'png', width: 300, height: 200 });
+  assert.deepEqual(T.probe(png(300, 200, () => [0, 0, 0, 255])), { type: 'png', width: 300, height: 200, interlaced: false });
+  const il = png(300, 200, () => [0, 0, 0, 255]); il[28] = 1;
+  assert.equal(T.probe(il).interlaced, true);
   const j = jpg(64, 48, () => [10, 20, 30, 255]);
   assert.deepEqual(T.probe(j), { type: 'jpeg', orientation: 1, components: 3, width: 64, height: 48 });
   assert.equal(T.probe(withOrientation(j, 6)).orientation, 6);
@@ -49,6 +51,8 @@ test('plan decides between generating, the original and an icon', () => {
   assert.equal(T.plan('.png', 50e3, { type: 'png', width: 4000, height: 3000 }), 'thumb'); // small file, many pixels
   assert.equal(T.plan('.png', 5e6, { type: 'png', width: 12000, height: 9000 }), 'icon');
   assert.equal(T.plan('.jpg', 5e6, { type: 'jpeg', width: 4000, height: 3000, components: 4 }), 'original');
+  assert.equal(T.plan('.png', 3e6, { type: 'png', width: 1000, height: 1000, interlaced: true }), 'original'); // never given to pngjs
+  assert.equal(T.plan('.png', 3e6, { type: 'png', width: 9000, height: 9000, interlaced: true }), 'icon');
   assert.equal(T.plan('.svg', 10e3, null), 'original');
   assert.equal(T.plan('.gif', 100e6, null), 'icon');
   assert.equal(T.plan('.jpg', 5e6, null), 'original');
