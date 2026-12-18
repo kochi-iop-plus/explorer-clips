@@ -17,5 +17,6 @@
   "rename": "表示名を変更...",
   "remove": "クリップから外す",
   "refresh": "再読み込み",
-  "editFile": "clips.json を編集"
+  "editFile": "clips.json を編集",
+  "thumbnails": "サムネイル一覧"
 }
