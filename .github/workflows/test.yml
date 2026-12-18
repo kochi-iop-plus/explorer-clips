@@ -25,6 +25,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - run: sudo apt-get install -y xdotool
+        if: runner.os == 'Linux'
       - run: xvfb-run -a npm run test:integration
         if: runner.os == 'Linux'
       - run: npm run test:integration
