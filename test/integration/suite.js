@@ -455,6 +455,89 @@ exports.run = async () => {
     fs.rmSync(base, { recursive: true, force: true });
   }
 
+  // Drag inside Clips: items in folders move onto a folder (after a confirmation); clips still reorder.
+  {
+    const base = path.join(app, 'docs', 'dragtest');
+    fs.mkdirSync(path.join(base, 'from', 'box', 'in'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'to'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'from', 'f.txt'), 'f');
+    await run('add', vscode.Uri.file(path.join(base, 'from', 'box', 'in')));
+    const docsNode = await root('docs');
+    const node = (p) => tree.nodeAt(docsNode.store, docsNode.clip, p);
+    // A hand-made drag takes time between picking up and dropping; a drop from another window does not.
+    const drag = async (nodes, target) => { const d = new vscode.DataTransfer(); tree.handleDrag(nodes, d); await sleep(120); await tree.handleDrop(target, d); };
+    const dragFast = async (nodes, target) => { const d = new vscode.DataTransfer(); tree.handleDrag(nodes, d); await tree.handleDrop(target, d); };
+    const asked = [];
+    let answer;
+    const origWarn = vscode.window.showWarningMessage;
+    vscode.window.showWarningMessage = (m, o, ...b) => { asked.push({ m, o, b }); return Promise.resolve(answer); };
+    const cfg = vscode.workspace.getConfiguration('explorerClips');
+    try {
+      // Cancelled: nothing moves.
+      answer = undefined;
+      await drag([node(path.join(base, 'from', 'box'))], node(path.join(base, 'to')));
+      assert(fs.existsSync(path.join(base, 'from', 'box')));
+      assert.match(asked[0].m, /Move "box" into to/);
+      assert.match(asked[0].o.detail, /docs\/dragtest\/from\/box/);
+      // Confirmed: the folder moves, with the clip inside it.
+      answer = 'Move';
+      await drag([node(path.join(base, 'from', 'box'))], node(path.join(base, 'to')));
+      assert(!fs.existsSync(path.join(base, 'from', 'box')) && fs.existsSync(path.join(base, 'to', 'box', 'in')));
+      assert(saved(app).includes('docs/dragtest/to/box/in'), JSON.stringify(saved(app)));
+      // Onto a file: next to it. Do-not-ask-again turns the setting off; then no question.
+      answer = 'Move and Do Not Ask Again';
+      fs.writeFileSync(path.join(base, 'to', 'g.txt'), 'g');
+      await drag([node(path.join(base, 'from', 'f.txt'))], node(path.join(base, 'to', 'g.txt')));
+      assert(fs.existsSync(path.join(base, 'to', 'f.txt')));
+      await sleep(200);
+      assert.equal(vscode.workspace.getConfiguration('explorerClips').get('confirmDragAndDrop'), false);
+      const n0 = asked.length;
+      fs.writeFileSync(path.join(base, 'from', 'h.txt'), 'h');
+      await drag([node(path.join(base, 'from', 'h.txt'))], node(path.join(base, 'to')));
+      assert.equal(asked.length, n0, 'no question once turned off');
+      assert(fs.existsSync(path.join(base, 'to', 'h.txt')));
+      // Onto itself, into itself, or onto its own folder: nothing happens, no question, no error.
+      const errs = [];
+      const origErr = vscode.window.showErrorMessage;
+      vscode.window.showErrorMessage = (m) => { errs.push(m); return Promise.resolve(); };
+      await vscode.workspace.getConfiguration('explorerClips').update('confirmDragAndDrop', true, vscode.ConfigurationTarget.Global);
+      const n1 = asked.length;
+      try {
+        await drag([node(path.join(base, 'to', 'box'))], node(path.join(base, 'to', 'box')));
+        await drag([node(path.join(base, 'to', 'box'))], node(path.join(base, 'to', 'box', 'in')));
+        await drag([node(path.join(base, 'to', 'g.txt'))], node(path.join(base, 'to')));
+        assert.equal(asked.length, n1, 'no question');
+        assert.deepEqual(errs, []);
+        assert(fs.existsSync(path.join(base, 'to', 'box', 'in')) && fs.existsSync(path.join(base, 'to', 'g.txt')));
+      } finally { vscode.window.showErrorMessage = origErr; }
+
+      // A drop from another window (handleDrag called again right before the drop) never moves.
+      const infos = [];
+      const origInfo = vscode.window.showInformationMessage;
+      vscode.window.showInformationMessage = (m) => { infos.push(m); return Promise.resolve(); };
+      try { await dragFast([node(path.join(base, 'to', 'g.txt'))], node(path.join(base, 'to', 'box'))); } finally { vscode.window.showInformationMessage = origInfo; }
+      assert(fs.existsSync(path.join(base, 'to', 'g.txt')) && !fs.existsSync(path.join(base, 'to', 'box', 'g.txt')));
+      assert.match(infos[0] || '', /another window/);
+
+      // An item held by Copy follows when it is moved by dragging, so Paste still finds it.
+      answer = 'Move';
+      await run('copyItems', node(path.join(base, 'to', 'h.txt')));
+      fs.mkdirSync(path.join(base, 'sub'));
+      await drag([node(path.join(base, 'to', 'h.txt'))], node(path.join(base, 'sub')));
+      assert(fs.existsSync(path.join(base, 'sub', 'h.txt')));
+      await run('paste', node(path.join(base, 'from')));
+      assert(fs.existsSync(path.join(base, 'from', 'h.txt')), 'paste must use the new place');
+      // Onto empty space: added as a clip, as before.
+      await drag([node(path.join(base, 'to', 'g.txt'))], undefined);
+      assert(saved(app).includes('docs/dragtest/to/g.txt'));
+    } finally {
+      vscode.window.showWarningMessage = origWarn;
+      await cfg.update('confirmDragAndDrop', undefined, vscode.ConfigurationTarget.Global);
+    }
+    for (const c of ['docs/dragtest/to/box/in', 'docs/dragtest/to/g.txt']) { const r = await root(c); if (r) await run('remove', r); }
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+
   // Delete: removes the files themselves after a confirmation, and the clips that pointed at them.
   {
     const asks = [];

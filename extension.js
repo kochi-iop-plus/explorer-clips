@@ -17,7 +17,24 @@ const sortMode = () => sorter.mode(vscode.workspace.getConfiguration(VIEW).get('
 const mtimeOf = async (p) => { try { return (await fs.promises.stat(p)).mtimeMs; } catch { return undefined; } };
 
 // Tree ids: the clip, then one encoded name per level, so names containing '::' or '/' never collide.
-const rootId = (store, clip) => `${store.root}::${encodeURIComponent(clip)}`;
+// The machine's name comes first: VS Code matches dragged items across windows by id, and two
+// windows on different servers can show the same paths.
+const HOST = encodeURIComponent(require('os').hostname());
+const rootId = (store, clip) => `${HOST}|${store.root}::${encodeURIComponent(clip)}`;
+
+// Same directory entry (or a hard link of it), by the disk's own identity, not by spelling.
+const ident = (p, follow) => { try { const st = follow ? fs.statSync(p) : fs.lstatSync(p); return `${st.dev}:${st.ino}`; } catch { return null; } };
+// Is dir the folder src, or inside it? Compared by identity along dir's real path, so it is
+// exact whether or not the file system ignores case. A link is never a folder here.
+const insideOf = (dir, src) => {
+  const id = ident(src, false);
+  let a;
+  try { a = fs.realpathSync.native(dir); } catch { return false; }
+  for (;; a = path.dirname(a)) {
+    if (ident(a, false) === id) return true;
+    if (path.dirname(a) === a) return false;
+  }
+};
 
 const P = require('./paths');
 // Opened workspace folders cannot be renamed or deleted from here, nor anything they depend on:
@@ -51,6 +68,7 @@ class ClipTree {
     this.stores = [];
     this.dropMimeTypes = [MIME, URI_LIST, 'files'];
     this.isRemote = () => !!vscode.env.remoteName; // replaced by the integration test
+    this.foreignDragMs = 50; // see handleDrop
     this.dragMimeTypes = [MIME, URI_LIST];
     this.loadFolders();
   }
@@ -193,9 +211,12 @@ class ClipTree {
     this.emitter.dispose();
   }
 
+  // Clips themselves (top level) are reordered by dragging; items shown inside clipped folders
+  // are moved into the folder they are dropped on.
   handleDrag(nodes, data) {
-    const clips = nodes.filter((n) => n.root).map((n) => ({ root: n.store.root, clip: n.clip }));
-    if (clips.length) data.set(MIME, new vscode.DataTransferItem(JSON.stringify(clips)));
+    this.dragStartedAt = Date.now();
+    const own = nodes.filter((n) => !n.missing || n.root).map((n) => (n.root ? { root: n.store.root, clip: n.clip } : { child: true, abs: n.abs }));
+    if (own.length) data.set(MIME, new vscode.DataTransferItem(JSON.stringify(own)));
     data.set(URI_LIST, new vscode.DataTransferItem(nodes.map((n) => vscode.Uri.file(n.abs).toString()).join('\r\n')));
   }
 
@@ -203,8 +224,27 @@ class ClipTree {
     await guard(async () => {
       const own = data.get(MIME);
       const list = data.get(URI_LIST);
-      const clips = own && parseClips(await own.asString());
-      if (clips) {
+      const dragged = own && parseClips(await own.asString());
+      const kids = dragged ? dragged.filter((c) => c.child && typeof c.abs === 'string') : [];
+      const clips = dragged ? dragged.filter((c) => !c.child) : [];
+      if (kids.length && clips.length) {
+        vscode.window.showInformationMessage(t('Clips: clips are reordered and items inside folders are moved; drag them separately.'));
+        return;
+      }
+      // A drop from another window: VS Code then calls handleDrag again here, right before the
+      // drop, with whatever items of this tree have the same ids, which may be other files (another
+      // server) or only some of them. A hand-made drag never ends that fast, so such drops never move.
+      const fromElsewhere = kids.length && !(Date.now() - (this.dragStartedAt || 0) >= this.foreignDragMs);
+      this.dragStartedAt = 0;
+      if (fromElsewhere) {
+        vscode.window.showInformationMessage(t('Clips: items dragged from another window are not moved. Use Cut and Paste within one window.'));
+        return;
+      }
+      if (kids.length) {
+        // Onto empty space: added as clips, as before. Onto an item: moved into its folder.
+        if (!target) this.add(kids.map((c) => c.abs));
+        else if (this.moveDrop) await this.moveDrop(kids.map((c) => c.abs), target);
+      } else if (clips.length) {
         // The saved order is not what a sorted view shows, so a drop there would land somewhere
         // unexpected. Leave the order alone and offer to switch.
         if (sortMode() !== 'clip') {
@@ -289,13 +329,14 @@ ClipTree.prototype.upload = async function (target, files, listed) {
 };
 
 // Writes where the effective value comes from, so a workspace setting is not left shadowing it.
-async function setSort(m) {
+async function writeSetting(key, value) {
   const cfg = vscode.workspace.getConfiguration(VIEW);
-  const i = cfg.inspect('sort') || {};
+  const i = cfg.inspect(key) || {};
   const target = i.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder
     : i.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
-  await cfg.update('sort', m, target);
+  await cfg.update(key, value, target);
 }
+const setSort = (m) => writeSetting('sort', m);
 
 function sortLabels() {
   return {
@@ -452,6 +493,16 @@ function activate(context) {
     };
   };
 
+  // Held items (Copy/Cut) at or under an entry about to move follow it, so a later Paste finds
+  // them. Worked out before the move; the returned function applies it afterwards.
+  const planHeld = (src, dest) => {
+    if (!held) return () => {};
+    const ent = P.entry(src);
+    const mapped = held.paths.map((p) => { const anc = P.ancestorAt(p, ent); return anc ? path.join(dest, path.relative(anc, path.resolve(p))) : p; });
+    const was = held;
+    return () => { if (held === was) holding({ ...was, paths: mapped }); };
+  };
+
   // Renames the file or folder itself (Change Display Name only changes how a clip is shown).
   // Through a WorkspaceEdit, so open editors follow and other extensions can update references.
   reg('renameFile', async (n) => {
@@ -477,10 +528,12 @@ function activate(context) {
     if (r.same) return;
     if (r.error) throw new Error(why(r));
     const follow = planFollow(n.abs, (anc) => path.join(path.dirname(anc), path.basename(r.abs)));
+    const followHeld = planHeld(n.abs, r.abs);
     const edit = new vscode.WorkspaceEdit();
     edit.renameFile(vscode.Uri.file(n.abs), vscode.Uri.file(r.abs), { overwrite: false });
     if (!await vscode.workspace.applyEdit(edit)) throw new Error(t('Could not rename {0}.', n.abs));
     follow();
+    followHeld();
     tree.refresh();
     const moved = n.root ? null : tree.nodeAt(n.store, n.clip, r.abs);
     if (moved) await view.reveal(moved, { select: true, focus: true }).then(undefined, () => {});
@@ -489,11 +542,15 @@ function activate(context) {
   // WorkspaceEdit like Rename, so open editors and clips follow.
   let held = null; // { paths, cut }
   const holding = (v) => { held = v; vscode.commands.executeCommand('setContext', 'explorerClips.canPaste', !!v); };
+  // One per entry (the same place written two ways counts once); a folder covers its contents.
+  const distinct = (abs) => {
+    const byEnt = new Map();
+    for (const a of abs) { const e = P.entry(a); if (!byEnt.has(e)) byEnt.set(e, a); }
+    return [...byEnt].filter(([e]) => ![...byEnt.keys()].some((q) => q !== e && P.inside(e, q))).map(([, p]) => p);
+  };
   const hold = (cut) => (n, ns) => {
     const sel = (n ? targets(n, ns) : [...view.selection]).filter((x) => x && !x.missing);
-    const byEnt = new Map();
-    for (const x of sel) { const e = P.entry(x.abs); if (!byEnt.has(e)) byEnt.set(e, x.abs); }
-    const paths = [...byEnt].filter(([e]) => ![...byEnt.keys()].some((q) => q !== e && P.inside(e, q))).map(([, p]) => p);
+    const paths = distinct(sel.map((x) => x.abs));
     if (!paths.length) return;
     const guarded = cut && paths.find(protectedRoot);
     if (guarded) throw new Error(t('{0} is an opened folder (or contains one) and cannot be moved here.', guarded));
@@ -510,27 +567,18 @@ function activate(context) {
       n = view.selection[0];
     }
     if (!n || n.missing) { vscode.window.showInformationMessage(t('Clips: select a folder in Clips to paste into.')); return; }
+    await transfer(n, held.paths, held.cut, true);
+  });
+  // Copies or moves paths into the folder of node n (or next to it when n is a file).
+  // fromClipboard: what did not move stays held for another paste.
+  const transfer = async (n, paths, cut, fromClipboard) => {
     const dir = n.dir ? n.abs : path.dirname(n.abs);
-    const { paths, cut } = held;
     const OVER = t('Overwrite'), BOTH = t('Keep Both'), SKIP = t('Skip'), ALL = t('Apply to All');
     let all = null, done = 0, skipped = 0;
     const failed = [];
     const gone = new Set(); // cut items that moved, or were already there: no longer held
     const written = new Set(); // what this paste has put down: never overwritten by a later item
     let last = null;
-    // Same directory entry (or a hard link of it), by the disk's own identity, not by spelling.
-    const ident = (p, follow) => { try { const st = follow ? fs.statSync(p) : fs.lstatSync(p); return `${st.dev}:${st.ino}`; } catch { return null; } };
-    // Is dir the source folder or inside it? Compared by identity along dir's real path, so it
-    // is exact whether or not the file system ignores case. A link is never a folder here.
-    const insideItself = (src) => {
-      const id = ident(src, false);
-      let a;
-      try { a = fs.realpathSync.native(dir); } catch { return false; }
-      for (;; a = path.dirname(a)) {
-        if (ident(a, false) === id) return true;
-        if (path.dirname(a) === a) return false;
-      }
-    };
     // What is held: a target that is one of these is never overwritten (it is still to be carried).
     const heldIds = new Set(paths.map((p) => ident(p, false)).filter(Boolean));
     // Unsaved changes at a path (text or notebook), ignoring case: VS Code discards them when a
@@ -543,7 +591,7 @@ function activate(context) {
     for (const [i, src] of paths.entries()) {
       const name = path.basename(src);
       if (!uploader.taken(src)) { failed.push(`${name}: ${t('not found')}`); gone.add(src); continue; } // a broken link still counts
-      if (insideItself(src)) { failed.push(t('{0}: a folder cannot go inside itself', name)); continue; }
+      if (insideOf(dir, src)) { failed.push(t('{0}: a folder cannot go inside itself', name)); continue; }
       if (cut && protectedRoot(src)) { failed.push(t('{0}: an opened folder cannot be moved', name)); continue; }
       let dest = path.join(dir, name);
       let overwrite = false;
@@ -577,6 +625,7 @@ function activate(context) {
       try {
         // VS Code is never asked to overwrite (it deletes the target first); see uploader.replacing.
         const follow = cut ? planFollow(src, () => dest) : null;
+        const followHeld = cut && !fromClipboard ? planHeld(src, dest) : () => {};
         const put = async () => {
           if (cut) {
             const edit = new vscode.WorkspaceEdit();
@@ -588,6 +637,7 @@ function activate(context) {
         };
         if (overwrite) await uploader.replacing(dest, put);
         else await put();
+        followHeld();
         // The files are in place; updating the clips can only warn, never undo the move.
         if (follow) {
           try { follow(); } catch (e) { vscode.window.showWarningMessage(t('Clips: moved, but the clips could not be updated. {0}', e.message)); }
@@ -599,7 +649,7 @@ function activate(context) {
       } catch (e) { failed.push(`${name}: ${e.message}`); }
     }
     // Moved things are not moved again; what did not move (failed, skipped, cancelled) stays held.
-    if (cut) {
+    if (cut && fromClipboard) {
       const rest = paths.filter((p) => !gone.has(p));
       holding(rest.length ? { paths: rest, cut: true } : null);
     }
@@ -610,7 +660,30 @@ function activate(context) {
     if (failed.length) vscode.window.showErrorMessage(t('Clips: {0} item(s) could not be pasted. {1}', failed.length, failed[0]));
     const node = last && tree.nodeAt(n.store, n.clip, last); // null when outside the clipped folder
     if (node) await view.reveal(node, { select: true, focus: true }).then(undefined, () => {});
-  });
+  };
+  // Dragging items shown inside clipped folders onto a folder moves them there, after a
+  // confirmation like the Explorer's (explorerClips.confirmDragAndDrop).
+  tree.moveDrop = async (abs, n) => {
+    if (n.missing) return;
+    const all = distinct(abs.filter((a) => uploader.taken(a)));
+    const dir = n.dir ? n.abs : path.dirname(n.abs);
+    // Dropped where they already are, or a folder onto itself or its contents (often a small
+    // slip of the mouse): nothing to do, as in the Explorer.
+    const paths = all.filter((p) => P.entry(path.dirname(p)) !== P.entry(dir) && !insideOf(dir, p));
+    if (!paths.length) return;
+    const guarded = paths.find(protectedRoot);
+    if (guarded) throw new Error(t('{0} is an opened folder (or contains one) and cannot be moved here.', guarded));
+    const cfg = vscode.workspace.getConfiguration(VIEW);
+    if (cfg.get('confirmDragAndDrop') !== false) {
+      const what = paths.length === 1 ? t('"{0}"', path.basename(paths[0])) : t('{0} items', paths.length);
+      const MOVE = t('Move'), NEVER = t('Move and Do Not Ask Again');
+      const shown = (p) => { const r = tree.storeFor(p) && tree.storeFor(p).relative(p); return r && r !== '.' ? r : p; };
+      const pick = await vscode.window.showWarningMessage(t('Move {0} into {1}?', what, path.basename(dir) || dir), { modal: true, detail: paths.slice(0, 10).map(shown).join('\n') + (paths.length > 10 ? '\n...' : '') + '\n\n→ ' + shown(dir) }, MOVE, NEVER);
+      if (!pick) return;
+      if (pick === NEVER) await writeSetting('confirmDragAndDrop', false);
+    }
+    await transfer(n, paths, true, false);
+  };
 
   // Deletes the files themselves (not just the clip). To the trash locally; a remote machine has none.
   reg('delete', async (n, ns) => {

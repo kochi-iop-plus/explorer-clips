@@ -34,5 +34,6 @@
   "renameFile": "Rename...",
   "copyItems": "Copy",
   "cutItems": "Cut",
-  "paste": "Paste"
+  "paste": "Paste",
+  "config.confirmDragAndDrop": "Ask before moving files and folders dragged within Clips."
 }

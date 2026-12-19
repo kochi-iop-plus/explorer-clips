@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- Drag to move: drag files and folders shown inside clipped folders onto a folder in Clips to move them there (onto a file: next to it), after a confirmation like the Explorer's. "Move and Do Not Ask Again" turns it off (`explorerClips.confirmDragAndDrop`). Moving works like Cut and Paste: open editors and clips follow, and nothing is overwritten unsafely. Clips themselves are still reordered by dragging, and dropping onto empty space still adds a clip. Items dragged from another window are not moved.
+- Tree item ids now start with the machine's name (expanded folders may collapse once after updating)
+- Items held by Copy or Cut follow when they are renamed or moved by dragging
+
 ## 0.10.0
 
 - Copy, Cut and Paste in the right-click menu of Clips items, and Ctrl+C / Ctrl+X / Ctrl+V (Cmd on macOS): copy or move files and folders themselves into a folder in Clips (onto a file: next to it). A copy in the same folder gets a free name such as `a (1).txt`. A name that already exists asks whether to overwrite, keep both or skip; folders are never overwritten. Moving keeps open editors and clips with the items, like Rename. A folder cannot go inside itself, and opened workspace folders cannot be moved.
