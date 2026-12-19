@@ -6,7 +6,19 @@ const path = require('path');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// On GitHub Actions a failure is also printed as an annotation, which can be read without signing
+// in (the job log cannot), so the reason a run failed on another OS is visible.
 exports.run = async () => {
+  try { await suite(); } catch (e) {
+    if (process.env.GITHUB_ACTIONS) {
+      const esc = (t) => String(t).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+      console.log(`::error title=integration (${process.platform})::${esc((e && e.stack) || e)}`);
+    }
+    throw e;
+  }
+};
+
+const suite = async () => {
   const [app, lib] = vscode.workspace.workspaceFolders.map((f) => f.uri.fsPath);
   const ext = vscode.extensions.all.find((e) => e.packageJSON.name === 'explorer-clips');
   const { tree } = await ext.activate();
