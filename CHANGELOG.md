@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1
+
+- Windows: uploading over a read-only file works, and the file stays read-only
+- Windows: dropped file names that Windows cannot hold (with `:` or `?`, ending in a dot or space, or device names such as `CON`) are skipped instead of being written under another name
+- Windows: files are told apart by their full 64-bit file ID, so two files can no longer be taken for the same one when copying or moving
+- Tests now pass on Windows
+
 ## 0.11.0
 
 - Drag to move: drag files and folders shown inside clipped folders onto a folder in Clips to move them there (onto a file: next to it), after a confirmation like the Explorer's. "Move and Do Not Ask Again" turns it off (`explorerClips.confirmDragAndDrop`). Moving works like Cut and Paste: open editors and clips follow, and nothing is overwritten unsafely. Clips themselves are still reordered by dragging, and dropping onto empty space still adds a clip. Items dragged from another window are not moved.

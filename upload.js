@@ -3,14 +3,18 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { badName } = require('./create');
 
+const WIN = process.platform === 'win32';
 const PART = /^\.clips-upload-[0-9a-f]{12}\.part$/;
 const STALE_MS = 60 * 60 * 1000;
 
-// The dropped name must be one plain name: no folders, nothing that leaves the target folder.
+// The dropped name must be one plain name: no folders, nothing that leaves the target folder,
+// and nothing this system cannot hold (on Windows, a name dropped from a Mac or Linux computer
+// may contain ':' or end in a dot, which would write somewhere else than the name shown).
 function safeName(name) {
   const n = String(name || '').trim();
-  if (!n || n === '.' || n === '..' || /[\\/\x00]/.test(n)) return null;
+  if (!n || /[\\/\x00]/.test(n) || badName(n)) return null;
   return n;
 }
 
@@ -40,11 +44,16 @@ async function write(dest, bytes, overwrite) {
     try { target = await fs.promises.realpath(dest); mode = (await fs.promises.stat(target)).mode & 0o7777; } catch { target = dest; }
   }
   const tmp = tmpIn(path.dirname(target));
+  // Windows will not replace a read-only file by renaming over it: the file is made writable for
+  // the rename and read-only again afterwards (also when the rename fails).
+  const readOnly = WIN && mode !== undefined && (mode & 0o200) === 0;
   try {
     await fs.promises.writeFile(tmp, bytes, { flag: 'wx' });
-    if (mode !== undefined) await fs.promises.chmod(tmp, mode);
-    if (overwrite) await fs.promises.rename(tmp, target);
-    else {
+    if (mode !== undefined && !readOnly) await fs.promises.chmod(tmp, mode);
+    if (overwrite) {
+      if (readOnly) await fs.promises.chmod(target, 0o666);
+      try { await fs.promises.rename(tmp, target); } finally { if (readOnly) await fs.promises.chmod(target, mode).catch(() => {}); }
+    } else {
       // link() refuses an existing name atomically; where links are not supported, copy without overwriting.
       try { await fs.promises.link(tmp, dest); } catch (e) {
         if (e.code === 'EEXIST') throw e;

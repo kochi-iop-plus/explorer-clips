@@ -63,7 +63,10 @@ test('checkRename keeps spaces as typed and refuses a hard link under another na
   const f = path.join(d, ' a.txt');
   fs.writeFileSync(f, '');
   assert.deepEqual(checkRename(f, ' a.txt'), { same: true }, 'unchanged input must not drop the space');
-  assert.deepEqual(checkRename(f, 'b.txt '), { abs: path.join(d, 'b.txt ') });
+  // A trailing space is kept elsewhere; Windows cannot have it, so there it is refused.
+  if (process.platform === 'win32') assert.equal(checkRename(f, 'b.txt ').error, 'invalid');
+  else assert.deepEqual(checkRename(f, 'b.txt '), { abs: path.join(d, 'b.txt ') });
+  assert.deepEqual(checkRename(f, '  b.txt'), { abs: path.join(d, '  b.txt') });
   assert.equal(checkRename(f, '   ').error, 'empty');
   fs.writeFileSync(path.join(d, 'x.txt'), '');
   fs.linkSync(path.join(d, 'x.txt'), path.join(d, 'y.txt'));

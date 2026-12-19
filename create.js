@@ -10,6 +10,10 @@ const BAD = WIN ? /[<>:"|?*\x00-\x1f]/ : /\x00/;
 // Windows device names, with or without an extension.
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
+// One name that this system cannot hold: '.', '..', forbidden characters, and on Windows a
+// trailing dot or space (Win32 drops it, so another name would be written) and device names.
+const badName = (p) => p === '.' || p === '..' || BAD.test(p) || (WIN && (/[. ]$/.test(p) || RESERVED.test(p)));
+
 const kindOf = (p) => { try { return fs.statSync(p).isDirectory() ? 'dir' : 'file'; } catch { return null; } };
 
 // Like the Explorer, "a/b/c.txt" also creates the folders a and b.
@@ -21,7 +25,7 @@ function check(dir, input) {
   if (path.isAbsolute(text) || SEP.test(text[0])) return { error: 'invalid', name: text };
   const parts = text.split(SEP).filter(Boolean);
   for (const p of parts) {
-    if (p === '.' || p === '..' || BAD.test(p) || (WIN && (/[. ]$/.test(p) || RESERVED.test(p)))) return { error: 'invalid', name: p };
+    if (badName(p)) return { error: 'invalid', name: p };
   }
   let at = dir;
   for (const p of parts.slice(0, -1)) {
@@ -41,7 +45,7 @@ function checkRename(oldAbs, input) {
   const name = String(input || '');
   if (!name.trim()) return { error: 'empty' };
   if (name === path.basename(oldAbs)) return { same: true };
-  if (SEP.test(name) || name === '.' || name === '..' || BAD.test(name) || (WIN && (/[. ]$/.test(name) || RESERVED.test(name)))) return { error: 'invalid', name };
+  if (SEP.test(name) || badName(name)) return { error: 'invalid', name };
   const abs = path.join(path.dirname(oldAbs), name);
   let taken = false;
   try { fs.lstatSync(abs); taken = true; } catch { /* free */ }
@@ -49,7 +53,8 @@ function checkRename(oldAbs, input) {
     let sameFile = false;
     // Same entry with only the case changed; a hard link under another name does not count.
     try {
-      const a = fs.lstatSync(abs), b = fs.lstatSync(oldAbs);
+      // bigint: on Windows the file ID is 64 bits and loses its low bits as a Number.
+      const a = fs.lstatSync(abs, { bigint: true }), b = fs.lstatSync(oldAbs, { bigint: true });
       sameFile = a.ino === b.ino && a.dev === b.dev && path.basename(abs).toLowerCase() === path.basename(oldAbs).toLowerCase();
     } catch { /* no */ }
     if (!sameFile) return { error: 'exists', name };
@@ -64,4 +69,4 @@ function create(abs, kind) {
   else fs.writeFileSync(abs, '', { flag: 'wx' });
 }
 
-module.exports = { check, checkRename, create };
+module.exports = { check, checkRename, create, badName };

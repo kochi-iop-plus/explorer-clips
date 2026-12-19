@@ -23,7 +23,8 @@ const HOST = encodeURIComponent(require('os').hostname());
 const rootId = (store, clip) => `${HOST}|${store.root}::${encodeURIComponent(clip)}`;
 
 // Same directory entry (or a hard link of it), by the disk's own identity, not by spelling.
-const ident = (p, follow) => { try { const st = follow ? fs.statSync(p) : fs.lstatSync(p); return `${st.dev}:${st.ino}`; } catch { return null; } };
+// bigint: on Windows the file ID is 64 bits and, as a Number, nearby files could compare equal.
+const ident = (p, follow) => { try { const st = follow ? fs.statSync(p, { bigint: true }) : fs.lstatSync(p, { bigint: true }); return `${st.dev}:${st.ino}`; } catch { return null; } };
 // Is dir the folder src, or inside it? Compared by identity along dir's real path, so it is
 // exact whether or not the file system ignores case. A link is never a folder here.
 const insideOf = (dir, src) => {

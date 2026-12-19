@@ -108,11 +108,14 @@ exports.run = async () => {
       await run('newFile', srcNode);
       assert.equal(errs.length, 0, JSON.stringify(errs));
 
-      // Names with '::' get their own id (it used to be the separator).
-      answers.push('a::b');
+      // Names with '::' get their own id (it used to be the separator). Windows names cannot
+      // contain ':', so there a name with other characters that need encoding is used.
+      const oddName = process.platform === 'win32' ? 'a%b#c' : 'a::b';
+      answers.push(oddName);
       await run('newFolder', srcNode);
-      const odd = (await tree.getChildren(srcNode)).find((x) => path.basename(x.abs) === 'a::b');
-      assert.equal(odd.id, `${srcNode.id}/a%3A%3Ab`);
+      const odd = (await tree.getChildren(srcNode)).find((x) => path.basename(x.abs) === oddName);
+      assert(odd, `${oddName} was not created: ${JSON.stringify(errs)}`);
+      assert.equal(odd.id, `${srcNode.id}/${encodeURIComponent(oddName)}`);
       assert.equal(tree.nodeAt(srcNode.store, srcNode.clip, odd.abs).id, odd.id);
 
       // A child file: created next to it.
@@ -134,7 +137,7 @@ exports.run = async () => {
       vscode.window.showInputBox = origBox;
       vscode.window.showErrorMessage = origErr;
     }
-    for (const p of ['made', 'newdir', 'sibling.js', 'notes', 'a::b']) fs.rmSync(path.join(app, 'src', p), { recursive: true, force: true });
+    for (const p of ['made', 'newdir', 'sibling.js', 'notes', 'a::b', 'a%b#c']) fs.rmSync(path.join(app, 'src', p), { recursive: true, force: true });
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   }
 

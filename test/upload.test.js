@@ -12,6 +12,8 @@ const left = (d) => fs.readdirSync(d).filter((f) => f.startsWith('.clips-upload-
 test('safeName keeps plain names and refuses paths', () => {
   assert.equal(safeName(' photo.png '), 'photo.png');
   for (const bad of ['', '.', '..', 'a/b', '..\\x', 'a\x00b', undefined]) assert.equal(safeName(bad), null, String(bad));
+  // Names Windows cannot hold (':' would write an alternate data stream, a trailing dot is dropped).
+  for (const n of ['a:b.txt', 'photo.', 'CON', 'nul.txt', 'q?.png']) assert.equal(safeName(n), process.platform === 'win32' ? null : n, n);
 });
 
 test('freeName numbers the stem and keeps the extension', () => {
@@ -37,13 +39,29 @@ test('write creates, refuses to clobber without overwrite, and leaves no temp fi
   assert.deepEqual(left(d), []);
 });
 
+// Windows keeps only "read-only or not" (stat shows 0o666 or 0o444), so the exact bits are
+// checked elsewhere and read-only is checked everywhere.
+const POSIX = process.platform !== 'win32';
+
+test('overwrite keeps a read-only file read-only', async () => {
+  const d = tmp();
+  const ro = path.join(d, 'ro.txt');
+  fs.writeFileSync(ro, 'old');
+  fs.chmodSync(ro, 0o444);
+  await write(ro, Buffer.from('new'), true);
+  assert.equal(fs.readFileSync(ro, 'utf8'), 'new');
+  assert.equal(fs.statSync(ro).mode & 0o200, 0, 'the file must stay read-only');
+  assert.deepEqual(left(d), []);
+  fs.chmodSync(ro, 0o644);
+});
+
 test('overwrite keeps permissions and writes through a symbolic link', async () => {
   const d = tmp();
   const secret = path.join(d, 'secret');
   fs.writeFileSync(secret, 'old');
   fs.chmodSync(secret, 0o600);
   await write(secret, Buffer.from('new'), true);
-  assert.equal(fs.statSync(secret).mode & 0o777, 0o600);
+  if (POSIX) assert.equal(fs.statSync(secret).mode & 0o777, 0o600);
   assert.equal(fs.readFileSync(secret, 'utf8'), 'new');
   fs.mkdirSync(path.join(d, 'dot'));
   fs.writeFileSync(path.join(d, 'dot', 'config.yml'), 'orig');
@@ -52,7 +70,7 @@ test('overwrite keeps permissions and writes through a symbolic link', async () 
   await write(path.join(d, 'config.yml'), Buffer.from('updated'), true);
   assert(fs.lstatSync(path.join(d, 'config.yml')).isSymbolicLink(), 'the link must stay a link');
   assert.equal(fs.readFileSync(path.join(d, 'dot', 'config.yml'), 'utf8'), 'updated');
-  assert.equal(fs.statSync(path.join(d, 'dot', 'config.yml')).mode & 0o777, 0o755);
+  if (POSIX) assert.equal(fs.statSync(path.join(d, 'dot', 'config.yml')).mode & 0o777, 0o755);
   assert.deepEqual(left(d), []);
   assert.deepEqual(left(path.join(d, 'dot')), []);
 });
