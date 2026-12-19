@@ -149,7 +149,7 @@ const suite = async () => {
       vscode.window.showInputBox = origBox;
       vscode.window.showErrorMessage = origErr;
     }
-    for (const p of ['made', 'newdir', 'sibling.js', 'notes', 'a::b', 'a%b#c']) fs.rmSync(path.join(app, 'src', p), { recursive: true, force: true });
+    for (const p of ['made', 'newdir', 'sibling.js', 'notes', 'a::b', 'a%b#c']) fs.rmSync(path.join(app, 'src', p), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   }
 
@@ -218,8 +218,8 @@ const suite = async () => {
       vscode.window.showInformationMessage = orig.info;
       vscode.window.showWarningMessage = orig.warn;
     }
-    for (const f of ['up1.txt', 'up1 (1).txt', 'up2.bin', 'up4.txt', 'photos']) fs.rmSync(path.join(dest, f), { force: true });
-    fs.rmSync(path.join(app, 'beside.txt'), { force: true });
+    for (const f of ['up1.txt', 'up1 (1).txt', 'up2.bin', 'up4.txt', 'photos']) fs.rmSync(path.join(dest, f), { force: true, maxRetries: 10, retryDelay: 100 });
+    fs.rmSync(path.join(app, 'beside.txt'), { force: true, maxRetries: 10, retryDelay: 100 });
     assert.deepEqual(fs.readdirSync(dest).filter((f) => f.startsWith('.clips-upload-')), []);
   }
 
@@ -310,7 +310,7 @@ const suite = async () => {
       vscode.window.showErrorMessage = origErr;
     }
     await run('remove', await root('docs/rentest/folder2/deep'));
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
   // Copy, Cut and Paste: files and folders themselves; moving keeps editors and clips with them.
@@ -467,7 +467,7 @@ const suite = async () => {
     }
     const clipIn = await root('docs/cptest/to/from/box/in');
     if (clipIn) await run('remove', clipIn);
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
   // Drag inside Clips: items in folders move onto a folder (after a confirmation); clips still reorder.
@@ -550,7 +550,7 @@ const suite = async () => {
       await cfg.update('confirmDragAndDrop', undefined, vscode.ConfigurationTarget.Global);
     }
     for (const c of ['docs/dragtest/to/box/in', 'docs/dragtest/to/g.txt']) { const r = await root(c); if (r) await run('remove', r); }
-    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
   // Delete: removes the files themselves after a confirmation, and the clips that pointed at them.
@@ -679,7 +679,7 @@ const suite = async () => {
       vscode.window.showErrorMessage = origErr;
       tree.isRemote = () => !!vscode.env.remoteName;
     }
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 
   // Sorting: the list and folder contents follow explorerClips.sort; current stays on top.
@@ -688,7 +688,7 @@ const suite = async () => {
     const names = async (n) => (await tree.getChildren(n)).map((x) => path.basename(x.abs));
     const appRoots = async () => (await tree.getChildren()).filter((x) => x.store.root === app).map((x) => x.clip);
     const srcNode = await root('src');
-    fs.rmSync(path.join(app, 'src', 'new.js'), { force: true }); // left by the watcher test
+    fs.rmSync(path.join(app, 'src', 'new.js'), { force: true, maxRetries: 10, retryDelay: 100 }); // left by the watcher test
     const t0 = Date.now() / 1000;
     fs.utimesSync(path.join(app, 'src', 'file10.js'), t0 - 300, t0 - 300);
     fs.utimesSync(path.join(app, 'src', 'file2.js'), t0 - 100, t0 - 100);
