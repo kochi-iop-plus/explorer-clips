@@ -85,3 +85,23 @@ test('cleanStale removes only old leftovers of ours', () => {
   assert.equal(cleanStale(d), 1);
   assert(!fs.existsSync(old) && fs.existsSync(fresh) && fs.existsSync(other));
 });
+
+test('replacing keeps the old file when putting the new one fails, and removes it on success', async () => {
+  const { replacing } = require('../upload');
+  const d = tmp();
+  const dest = path.join(d, 'conf.txt');
+  fs.writeFileSync(dest, 'OLD');
+  // Nothing was put down: the old file goes back.
+  await assert.rejects(replacing(dest, async () => { throw new Error('EACCES'); }), /EACCES/);
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'OLD');
+  assert.deepEqual(fs.readdirSync(d), ['conf.txt']);
+  // Something is there now: nothing is deleted, the old file stays under the hidden name the error gives.
+  let kept;
+  await assert.rejects(replacing(dest, async () => { fs.writeFileSync(dest, 'OTHER'); throw new Error('EEXIST'); }), (e) => { kept = /kept as (.*)\)$/.exec(e.message)[1]; return true; });
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'OTHER');
+  assert.equal(fs.readFileSync(kept, 'utf8'), 'OLD');
+  fs.renameSync(kept, dest);
+  await replacing(dest, async () => { fs.writeFileSync(dest, 'NEW', { flag: 'wx' }); });
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'NEW');
+  assert.deepEqual(fs.readdirSync(d), ['conf.txt']);
+});

@@ -68,4 +68,25 @@ function cleanStale(dir, now = Date.now()) {
   return n;
 }
 
-module.exports = { safeName, freeName, write, taken, cleanStale };
+// Replacing a file safely: VS Code's own overwrite deletes the target first and cannot put it
+// back if the copy or move then fails. Instead the target is set aside under a hidden name in
+// the same folder, the new file is put in place without overwriting, and only then is the old
+// one removed. On failure nothing is deleted: the old file goes back if the name is still free;
+// if something is there now (part of a copy, or written by someone else), the old file stays
+// under the hidden name, which the error then names. Not cleaned up automatically (cleanStale
+// only takes upload leftovers), so a crash midway leaves the old file recoverable.
+// put must only put the file in place; bookkeeping after that belongs outside.
+async function replacing(dest, put) {
+  const aside = path.join(path.dirname(dest), `.clips-replaced-${crypto.randomBytes(6).toString('hex')}`);
+  await fs.promises.rename(dest, aside);
+  try {
+    await put();
+  } catch (e) {
+    if (!taken(dest)) await fs.promises.rename(aside, dest);
+    else e.message = `${e.message} (the previous file was kept as ${aside})`;
+    throw e;
+  }
+  await fs.promises.rm(aside, { force: true });
+}
+
+module.exports = { safeName, freeName, write, taken, cleanStale, replacing };

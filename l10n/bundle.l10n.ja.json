@@ -77,5 +77,17 @@
   "New name for {0}": "{0} の新しい名前",
   "Could not rename {0}.": "{0} の名前を変えられませんでした。",
   "Clips: select one item to rename.": "クリップ: 名前を変える項目を1つだけ選んでください。",
-  "Clips: {0} could not be read, so its clips were not updated to the new name.": "クリップ: {0} を読めなかったため、そのクリップは新しい名前へ付け替えていません。"
+  "Clips: {0} could not be read, so its clips were not updated to the new name.": "クリップ: {0} を読めなかったため、そのクリップは新しい名前へ付け替えていません。",
+  "{0} is an opened folder (or contains one) and cannot be moved here.": "{0} は開いているフォルダ（またはそれを含むフォルダ）なので、ここからは移動できません。",
+  "Cut {0}. Paste into a folder in Clips.": "{0} を切り取りました。クリップ欄のフォルダへ貼り付けてください。",
+  "Copied {0}. Paste into a folder in Clips.": "{0} をコピーしました。クリップ欄のフォルダへ貼り付けてください。",
+  "Clips: select one folder to paste into.": "クリップ: 貼り付け先のフォルダを1つだけ選んでください。",
+  "Clips: select a folder in Clips to paste into.": "クリップ: 貼り付け先として、クリップ欄のフォルダを選んでください。",
+  "{0}: a folder cannot go inside itself": "{0}: フォルダを自分の中へは入れられません",
+  "{0}: an opened folder cannot be moved": "{0}: 開いているフォルダは移動できません",
+  "Could not move {0}.": "{0} を移動できませんでした。",
+  "Moved {0} item(s)": "{0} 個の項目を移動しました",
+  "Copied {0} item(s)": "{0} 個の項目をコピーしました",
+  "Clips: {0} item(s) could not be pasted. {1}": "クリップ: {0} 個の項目を貼り付けられませんでした。{1}",
+  "Clips: moved, but the clips could not be updated. {0}": "クリップ: 移動はしましたが、クリップを付け替えられませんでした。{0}"
 }

@@ -298,6 +298,163 @@ exports.run = async () => {
     fs.rmSync(base, { recursive: true, force: true });
   }
 
+  // Copy, Cut and Paste: files and folders themselves; moving keeps editors and clips with them.
+  {
+    const answers = [];
+    const origWarn = vscode.window.showWarningMessage;
+    const asked = [];
+    vscode.window.showWarningMessage = (m, o, ...b) => { asked.push({ m, b }); return Promise.resolve(answers.shift()); };
+    const errs = [];
+    const origErr = vscode.window.showErrorMessage;
+    vscode.window.showErrorMessage = (m) => { errs.push(m); return Promise.resolve(); };
+    const base = path.join(app, 'docs', 'cptest');
+    try {
+      fs.mkdirSync(path.join(base, 'from', 'box', 'in'), { recursive: true });
+      fs.mkdirSync(path.join(base, 'to'), { recursive: true });
+      fs.writeFileSync(path.join(base, 'from', 'a.txt'), 'A');
+      fs.writeFileSync(path.join(base, 'to', 'a.txt'), 'old');
+      await run('add', vscode.Uri.file(path.join(base, 'from', 'box', 'in')));
+      const docsNode = await root('docs');
+      const node = (p) => tree.nodeAt(docsNode.store, docsNode.clip, p);
+      const from = node(path.join(base, 'from'));
+      const to = node(path.join(base, 'to'));
+
+      // Copy into the same folder: a copy beside the original.
+      await run('copyItems', node(path.join(base, 'from', 'a.txt')));
+      await run('paste', from);
+      assert.equal(fs.readFileSync(path.join(base, 'from', 'a (1).txt'), 'utf8'), 'A');
+      // Copy over an existing file: Keep Both, then Overwrite.
+      answers.push('Keep Both');
+      await run('paste', to);
+      assert.equal(fs.readFileSync(path.join(base, 'to', 'a (1).txt'), 'utf8'), 'A');
+      answers.push('Overwrite');
+      await run('paste', to);
+      assert.equal(fs.readFileSync(path.join(base, 'to', 'a.txt'), 'utf8'), 'A');
+      assert(fs.existsSync(path.join(base, 'from', 'a.txt')), 'copy keeps the original');
+
+      // A folder cannot go into itself.
+      await run('copyItems', node(path.join(base, 'from')));
+      await run('paste', node(path.join(base, 'from', 'box')));
+      assert.match(errs[errs.length - 1] || '', /inside itself/);
+      assert(!fs.existsSync(path.join(base, 'from', 'box', 'from')));
+
+      // Move a folder with a clip inside and an open editor with unsaved changes: both follow.
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(base, 'from', 'a.txt')));
+      const ed = await vscode.window.showTextDocument(doc);
+      await ed.edit((e) => e.insert(new vscode.Position(0, 0), 'unsaved '));
+      await run('cutItems', from);
+      await run('paste', to);
+      assert(!fs.existsSync(path.join(base, 'from')) && fs.existsSync(path.join(base, 'to', 'from', 'box', 'in')));
+      assert(saved(app).includes('docs/cptest/to/from/box/in'), JSON.stringify(saved(app)));
+      const movedDoc = vscode.workspace.textDocuments.find((x) => x.uri.fsPath === path.join(base, 'to', 'from', 'a.txt'));
+      assert(movedDoc && movedDoc.isDirty && movedDoc.getText().startsWith('unsaved '), 'the editor must follow with its changes');
+      await vscode.commands.executeCommand('workbench.action.files.save');
+      assert(!fs.existsSync(path.join(base, 'from')), 'saving must not bring the old place back');
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      // After a cut, paste has nothing to do.
+      const before = fs.readdirSync(path.join(base, 'to')).length;
+      await run('paste', to);
+      assert.equal(fs.readdirSync(path.join(base, 'to')).length, before);
+
+      // A folder over a folder: no Overwrite offered.
+      fs.mkdirSync(path.join(base, 'other', 'from'), { recursive: true });
+      await run('copyItems', node(path.join(base, 'to', 'from')));
+      answers.push('Skip');
+      await run('paste', node(path.join(base, 'other')));
+      assert.deepEqual(asked[asked.length - 1].b.filter((x) => x !== 'Apply to All'), ['Keep Both', 'Skip']);
+
+      // A link to the file it would overwrite: Overwrite is not offered, and the file survives.
+      fs.mkdirSync(path.join(base, 'shared'));
+      fs.writeFileSync(path.join(base, 'shared', 'config.json'), 'DATA');
+      fs.mkdirSync(path.join(base, 'proj'));
+      fs.symlinkSync(path.join('..', 'shared', 'config.json'), path.join(base, 'proj', 'config.json'));
+      await run('copyItems', node(path.join(base, 'proj', 'config.json')));
+      answers.push('Skip');
+      await run('paste', node(path.join(base, 'shared')));
+      assert.deepEqual(asked[asked.length - 1].b, ['Keep Both', 'Skip']);
+      assert.equal(fs.readFileSync(path.join(base, 'shared', 'config.json'), 'utf8'), 'DATA');
+
+      // Apply to All: Overwrite never overwrites what this paste just put down.
+      for (const d of ['p', 'q', 'r', 'dst']) fs.mkdirSync(path.join(base, d));
+      fs.writeFileSync(path.join(base, 'p', 'a.txt'), 'pa');
+      fs.writeFileSync(path.join(base, 'q', 'b.txt'), 'qb');
+      fs.writeFileSync(path.join(base, 'r', 'b.txt'), 'rb');
+      fs.writeFileSync(path.join(base, 'dst', 'a.txt'), 'old');
+      const items = ['p/a.txt', 'q/b.txt', 'r/b.txt'].map((x) => node(path.join(base, ...x.split('/'))));
+      await run('cutItems', items[0], items);
+      const origPick = vscode.window.showQuickPick;
+      vscode.window.showQuickPick = () => Promise.resolve('Overwrite');
+      answers.push('Apply to All', 'Keep Both'); // asked again for the b.txt this paste just put down
+      const nAsked = asked.length;
+      try { await run('paste', node(path.join(base, 'dst'))); } finally { vscode.window.showQuickPick = origPick; }
+      assert.equal(fs.readFileSync(path.join(base, 'dst', 'a.txt'), 'utf8'), 'pa');
+      assert.equal(fs.readFileSync(path.join(base, 'dst', 'b.txt'), 'utf8'), 'qb', 'the first b.txt must survive');
+      assert.equal(fs.readFileSync(path.join(base, 'dst', 'b (1).txt'), 'utf8'), 'rb');
+      assert.deepEqual(asked[nAsked + 1].b.filter((x) => x !== 'Apply to All'), ['Keep Both', 'Skip'], 'no Overwrite over what this paste put down');
+
+      // A cut that fails (into itself) stays held, so it can be pasted elsewhere.
+      fs.mkdirSync(path.join(base, 'mv', 'inner'), { recursive: true });
+      await run('cutItems', node(path.join(base, 'mv')));
+      await run('paste', node(path.join(base, 'mv', 'inner')));
+      assert(fs.existsSync(path.join(base, 'mv')));
+      await run('paste', node(path.join(base, 'dst')));
+      assert(fs.existsSync(path.join(base, 'dst', 'mv', 'inner')) && !fs.existsSync(path.join(base, 'mv')));
+
+      // A broken link can be moved.
+      fs.symlinkSync('nowhere', path.join(base, 'p', 'old.lnk'));
+      await run('cutItems', node(path.join(base, 'p', 'old.lnk')));
+      await run('paste', node(path.join(base, 'dst')));
+      assert(fs.lstatSync(path.join(base, 'dst', 'old.lnk')).isSymbolicLink());
+
+      // An unreadable source over an existing file: the copy fails, and the old file is kept.
+      fs.mkdirSync(path.join(base, 'locked'));
+      fs.writeFileSync(path.join(base, 'locked', 'conf.txt'), 'SECRET');
+      fs.chmodSync(path.join(base, 'locked', 'conf.txt'), 0o000);
+      fs.writeFileSync(path.join(base, 'dst', 'conf.txt'), 'KEEP');
+      if (process.getuid && process.getuid() !== 0) {
+        await run('copyItems', node(path.join(base, 'locked', 'conf.txt')));
+        answers.push('Overwrite');
+        await run('paste', node(path.join(base, 'dst')));
+        assert.equal(fs.readFileSync(path.join(base, 'dst', 'conf.txt'), 'utf8'), 'KEEP', 'a failed overwrite must keep the old file');
+        assert.deepEqual(fs.readdirSync(path.join(base, 'dst')).filter((f) => f.startsWith('.clips-')), []);
+      }
+      fs.chmodSync(path.join(base, 'locked', 'conf.txt'), 0o600);
+
+      // Items colliding with each other: a target that is itself held is never overwritten.
+      fs.mkdirSync(path.join(base, 'ca')); fs.mkdirSync(path.join(base, 'cb'));
+      fs.writeFileSync(path.join(base, 'ca', 'x.txt'), 'A');
+      fs.writeFileSync(path.join(base, 'cb', 'x.txt'), 'B');
+      const pair = [node(path.join(base, 'ca', 'x.txt')), node(path.join(base, 'cb', 'x.txt'))];
+      await run('copyItems', pair[0], pair);
+      answers.push('Keep Both');
+      const nA = asked.length;
+      await run('paste', node(path.join(base, 'cb')));
+      assert.deepEqual(asked[nA].b.filter((x) => x !== 'Apply to All'), ['Keep Both', 'Skip']);
+      assert.equal(fs.readFileSync(path.join(base, 'cb', 'x.txt'), 'utf8'), 'B');
+
+      // Case-sensitive Linux: a file "build" can go into a folder "Build".
+      if (process.platform === 'linux') {
+        fs.writeFileSync(path.join(base, 'build'), 'b');
+        fs.mkdirSync(path.join(base, 'Build'));
+        const nErr = errs.length;
+        await run('copyItems', node(path.join(base, 'build')));
+        await run('paste', node(path.join(base, 'Build')));
+        assert.equal(errs.length, nErr, JSON.stringify(errs.slice(nErr)));
+        assert(fs.existsSync(path.join(base, 'Build', 'build')));
+      }
+
+      // The opened folder cannot be cut.
+      await run('cutItems', { abs: app, store: docsNode.store, clip: '.', dir: true });
+      assert.match(errs[errs.length - 1] || '', /cannot be moved/);
+    } finally {
+      vscode.window.showWarningMessage = origWarn;
+      vscode.window.showErrorMessage = origErr;
+    }
+    const clipIn = await root('docs/cptest/to/from/box/in');
+    if (clipIn) await run('remove', clipIn);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+
   // Delete: removes the files themselves after a confirmation, and the clips that pointed at them.
   {
     const asks = [];

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- Copy, Cut and Paste in the right-click menu of Clips items, and Ctrl+C / Ctrl+X / Ctrl+V (Cmd on macOS): copy or move files and folders themselves into a folder in Clips (onto a file: next to it). A copy in the same folder gets a free name such as `a (1).txt`. A name that already exists asks whether to overwrite, keep both or skip; folders are never overwritten. Moving keeps open editors and clips with the items, like Rename. A folder cannot go inside itself, and opened workspace folders cannot be moved.
+
 ## 0.9.0
 
 - Rename... in the right-click menu of Clips items, and F2: renames the file or folder itself (Change Display Name still changes only how a clip is shown). Open editors follow with their unsaved changes, and clips at or under the old path follow, keeping their display names and the current mark. Opened workspace folders cannot be renamed.
