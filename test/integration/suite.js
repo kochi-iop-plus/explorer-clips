@@ -208,6 +208,96 @@ exports.run = async () => {
     assert.deepEqual(fs.readdirSync(dest).filter((f) => f.startsWith('.clips-upload-')), []);
   }
 
+  // Rename: the file or folder itself; open editors and clips follow.
+  {
+    const answers = [];
+    const prompts = [];
+    const origBox = vscode.window.showInputBox;
+    vscode.window.showInputBox = (o) => { prompts.push(o); return Promise.resolve(answers.shift()); };
+    const errs = [];
+    const origErr = vscode.window.showErrorMessage;
+    vscode.window.showErrorMessage = (m) => { errs.push(m); return Promise.resolve(); };
+    const base = path.join(app, 'docs', 'rentest');
+    try {
+      fs.mkdirSync(path.join(base, 'folder', 'deep'), { recursive: true });
+      fs.writeFileSync(path.join(base, 'note.md'), 'n');
+      fs.writeFileSync(path.join(base, 'other.md'), 'o');
+      await run('add', vscode.Uri.file(path.join(base, 'folder', 'deep')));
+      answers.push('Deep');
+      await run('rename', await root('docs/rentest/folder/deep'));
+      const shownName = () => JSON.parse(fs.readFileSync(path.join(app, '.vscode', 'clips.json'), 'utf8')).clips.find((c) => c.path.startsWith('docs/rentest/')).name;
+      assert.equal(shownName(), 'Deep');
+      const nameClip = saved(app).indexOf('docs/rentest/folder/deep');
+      assert(nameClip >= 0);
+      const docsNode = await root('docs');
+      const rt = (await tree.getChildren(docsNode)).find((x) => path.basename(x.abs) === 'rentest');
+      const kid = async (nm) => (await tree.getChildren(rt)).find((x) => path.basename(x.abs) === nm);
+
+      // A file with unsaved changes open in an editor: the editor follows and keeps the changes.
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(base, 'note.md')));
+      const ed = await vscode.window.showTextDocument(doc);
+      await ed.edit((e) => e.insert(new vscode.Position(0, 0), 'unsaved '));
+      answers.push('renamed.md');
+      await run('renameFile', await kid('note.md'));
+      assert.deepEqual(prompts[1].valueSelection, [0, 4], 'the stem is selected');
+      assert.match(prompts[1].validateInput('other.md'), /already exists/);
+      assert.match(prompts[1].validateInput('a/b'), /cannot be used/);
+      assert.equal(prompts[1].validateInput('ok.md'), null);
+      assert(!fs.existsSync(path.join(base, 'note.md')) && fs.existsSync(path.join(base, 'renamed.md')));
+      const moved = vscode.workspace.textDocuments.find((x) => x.uri.fsPath === path.join(base, 'renamed.md'));
+      assert(moved && moved.isDirty && moved.getText().startsWith('unsaved '), 'the editor must follow with its changes');
+      await vscode.commands.executeCommand('workbench.action.files.save');
+      assert.equal(fs.readFileSync(path.join(base, 'renamed.md'), 'utf8'), 'unsaved n');
+      assert(!fs.existsSync(path.join(base, 'note.md')), 'saving must not bring the old name back');
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+
+      // A folder with a clip inside: the clip follows, keeping its display name.
+      answers.push('folder2');
+      await run('renameFile', await kid('folder'));
+      assert(fs.existsSync(path.join(base, 'folder2', 'deep')));
+      assert.equal(saved(app)[nameClip], 'docs/rentest/folder2/deep');
+      assert.equal(shownName(), 'Deep', 'the display name follows');
+      assert.deepEqual(errs, []);
+
+      // Through a symbolic link: a clip written with the real path follows too.
+      fs.mkdirSync(path.join(base, 'realdir'));
+      fs.writeFileSync(path.join(base, 'realdir', 'f.md'), 'f');
+      fs.symlinkSync('realdir', path.join(base, 'lnk'));
+      await run('add', vscode.Uri.file(path.join(base, 'realdir', 'f.md')));
+      answers.push('g.md');
+      await run('renameFile', { abs: path.join(base, 'lnk', 'f.md'), store: docsNode.store, clip: 'docs', dir: false });
+      assert(fs.existsSync(path.join(base, 'realdir', 'g.md')));
+      assert(saved(app).includes('docs/rentest/realdir/g.md'), JSON.stringify(saved(app)));
+      assert(!saved(app).includes('docs/rentest/realdir/f.md'));
+      await run('remove', await root('docs/rentest/realdir/g.md'));
+
+      // A folder renamed through a link: clips two levels below it follow (worked out before the rename).
+      fs.mkdirSync(path.join(base, 'realdir', 'box', 'in'), { recursive: true });
+      await run('add', vscode.Uri.file(path.join(base, 'realdir', 'box', 'in')));
+      answers.push('box2');
+      await run('renameFile', { abs: path.join(base, 'lnk', 'box'), store: docsNode.store, clip: 'docs', dir: true });
+      assert(fs.existsSync(path.join(base, 'realdir', 'box2', 'in')));
+      assert(saved(app).includes('docs/rentest/realdir/box2/in'), JSON.stringify(saved(app)));
+      await run('remove', await root('docs/rentest/realdir/box2/in'));
+
+      // Cancel and an unchanged name do nothing; the opened folder is refused.
+      answers.push(undefined);
+      await run('renameFile', await kid('other.md'));
+      answers.push('other.md');
+      await run('renameFile', await kid('other.md'));
+      assert(fs.existsSync(path.join(base, 'other.md')));
+      const asked = prompts.length;
+      await run('renameFile', { abs: app, store: docsNode.store, clip: '.', dir: true });
+      assert.equal(prompts.length, asked, 'no input box for an opened folder');
+      assert.match(errs[errs.length - 1] || '', /opened folder/);
+    } finally {
+      vscode.window.showInputBox = origBox;
+      vscode.window.showErrorMessage = origErr;
+    }
+    await run('remove', await root('docs/rentest/folder2/deep'));
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+
   // Delete: removes the files themselves after a confirmation, and the clips that pointed at them.
   {
     const asks = [];
@@ -282,16 +372,46 @@ exports.run = async () => {
       assert(!vscode.workspace.textDocuments.some((x) => x.uri.fsPath === doc2.uri.fsPath && x.isDirty), 'the unsaved changes must be discarded');
       answer = undefined;
 
-      // Through a symbolic link: the opened folder is still protected.
-      const link = path.join(path.dirname(app), 'link-to-app');
-      fs.symlinkSync(app, link);
+      // Deleting a link deletes the link only, and keeps unsaved changes in what it points to.
+      fs.mkdirSync(path.join(tmpDir, 'target'));
+      fs.writeFileSync(path.join(tmpDir, 'target', 't.txt'), 't');
+      fs.symlinkSync('target', path.join(tmpDir, 'tlink'));
+      const doc3 = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(tmpDir, 'target', 't.txt')));
+      const ed3 = await vscode.window.showTextDocument(doc3);
+      await ed3.edit((e) => e.insert(new vscode.Position(0, 0), 'keep '));
+      answer = 'Delete';
+      const linkAsks = asks.length;
+      await run('delete', { abs: path.join(tmpDir, 'tlink'), store: docsNode.store, clip: 'docs', dir: true });
+      assert(!fs.existsSync(path.join(tmpDir, 'tlink')) && fs.existsSync(path.join(tmpDir, 'target', 't.txt')));
+      assert(!/unsaved/.test(asks[linkAsks].o.detail), 'the link has no unsaved files of its own');
+      assert(doc3.isDirty && doc3.getText().startsWith('keep '), 'changes in the target must be kept');
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+      answer = undefined;
+
+      // The opened folder reached through a link to its parent is still protected (from delete and rename).
+      const parentLink = path.join(path.dirname(path.dirname(app)), 'link-to-parent');
+      fs.symlinkSync(path.dirname(app), parentLink);
+      const viaLink = path.join(parentLink, path.basename(app));
       try {
         const before2 = asks.length;
-        await run('delete', { abs: link, store: docsNode.store, clip: link, dir: true });
-        assert.equal(asks.length, before2, 'no confirmation for a link to the workspace folder');
+        await run('delete', { abs: viaLink, store: docsNode.store, clip: viaLink, dir: true });
+        assert.equal(asks.length, before2, 'no confirmation for the workspace folder through a link');
         assert.match(errs[errs.length - 1] || '', /opened folder/);
+        const origBox2 = vscode.window.showInputBox;
+        let boxes = 0;
+        vscode.window.showInputBox = () => { boxes++; return Promise.resolve('x'); };
+        try { await run('renameFile', { abs: viaLink, store: docsNode.store, clip: viaLink, dir: true }); } finally { vscode.window.showInputBox = origBox2; }
+        assert.equal(boxes, 0, 'no rename of the workspace folder through a link');
         assert(fs.existsSync(app));
-      } finally { fs.unlinkSync(link); }
+      } finally { fs.unlinkSync(parentLink); }
+
+      // A link that points at the opened folder is only a link: deleting it is allowed and leaves the folder.
+      const link = path.join(path.dirname(app), 'link-to-app');
+      fs.symlinkSync(app, link);
+      answer = 'Delete';
+      await run('delete', { abs: link, store: docsNode.store, clip: link, dir: true });
+      answer = undefined;
+      assert(!fs.existsSync(link) && fs.existsSync(path.join(app, 'README.md')), 'only the link is deleted');
 
       // A workspace folder cannot be deleted.
       const before = asks.length;

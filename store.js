@@ -73,6 +73,21 @@ class Store {
   remove(paths) { this.update((d) => { d.clips = d.clips.filter((c) => !paths.includes(c.path)); }); }
   setCurrent(p) { this.update((d) => { d.current = p; }); }
 
+  // After a file or folder is renamed on disk: [oldStored, newStored] pairs. Names and the
+  // current mark follow; an existing clip of the new path is replaced by the renamed one.
+  repath(pairs) {
+    const map = new Map(pairs);
+    this.update((d) => {
+      // The renamed clip wins over a stale one that already pointed at the new path.
+      const targets = new Set(map.values());
+      const seen = new Set();
+      d.clips = d.clips.filter((c) => map.has(c.path) || !targets.has(c.path))
+        .map((c) => (map.has(c.path) ? { ...c, path: map.get(c.path) } : c))
+        .filter((c) => !seen.has(c.path) && seen.add(c.path));
+      if (map.has(d.current)) d.current = map.get(d.current);
+    });
+  }
+
   rename(p, name) {
     this.update((d) => {
       const c = d.clips.find((x) => x.path === p);

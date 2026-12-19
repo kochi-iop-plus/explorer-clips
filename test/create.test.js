@@ -40,3 +40,32 @@ test('create makes files and folders with their parents and never overwrites', (
   assert.equal(fs.readFileSync(path.join(d, 'keep.txt'), 'utf8'), 'data');
   assert.throws(() => create(path.join(d, 'p'), 'dir'), /EEXIST/);
 });
+
+test('checkRename: plain names in the same folder, no clobbering', () => {
+  const { checkRename } = require('../create');
+  const d = tmp();
+  const f = path.join(d, 'a.txt');
+  fs.writeFileSync(f, '');
+  fs.writeFileSync(path.join(d, 'b.txt'), '');
+  assert.deepEqual(checkRename(f, 'c.txt'), { abs: path.join(d, 'c.txt') });
+  assert.deepEqual(checkRename(f, 'a.txt'), { same: true });
+  assert.equal(checkRename(f, '').error, 'empty');
+  assert.deepEqual(checkRename(f, 'b.txt'), { error: 'exists', name: 'b.txt' });
+  assert.equal(checkRename(f, 'sub/c.txt').error, 'invalid');
+  assert.equal(checkRename(f, '..').error, 'invalid');
+  // Only the case changes: allowed (on a case-insensitive file system it is the same entry).
+  assert.deepEqual(checkRename(f, 'A.txt'), { abs: path.join(d, 'A.txt') });
+});
+
+test('checkRename keeps spaces as typed and refuses a hard link under another name', () => {
+  const { checkRename } = require('../create');
+  const d = tmp();
+  const f = path.join(d, ' a.txt');
+  fs.writeFileSync(f, '');
+  assert.deepEqual(checkRename(f, ' a.txt'), { same: true }, 'unchanged input must not drop the space');
+  assert.deepEqual(checkRename(f, 'b.txt '), { abs: path.join(d, 'b.txt ') });
+  assert.equal(checkRename(f, '   ').error, 'empty');
+  fs.writeFileSync(path.join(d, 'x.txt'), '');
+  fs.linkSync(path.join(d, 'x.txt'), path.join(d, 'y.txt'));
+  assert.deepEqual(checkRename(path.join(d, 'x.txt'), 'y.txt'), { error: 'exists', name: 'y.txt' });
+});

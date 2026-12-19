@@ -19,6 +19,16 @@ const mtimeOf = async (p) => { try { return (await fs.promises.stat(p)).mtimeMs;
 // Tree ids: the clip, then one encoded name per level, so names containing '::' or '/' never collide.
 const rootId = (store, clip) => `${store.root}::${encodeURIComponent(clip)}`;
 
+const P = require('./paths');
+// Opened workspace folders cannot be renamed or deleted from here, nor anything they depend on:
+// a folder above them, or a symbolic link on the way to them. Compared ignoring case everywhere,
+// because Linux can mount case-insensitive file systems too; erring here only refuses more.
+const PG = P.make(true);
+const protectedRoot = (p) => {
+  const ent = PG.entry(p);
+  return (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file').some((f) => PG.dependsOn(f.uri.fsPath, [ent]));
+};
+
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return null; } };
 
 async function guard(fn) {
@@ -417,21 +427,69 @@ function activate(context) {
   };
   reg('newFile', newItem('file'));
   reg('newFolder', newItem('dir'));
+  // Renames the file or folder itself (Change Display Name only changes how a clip is shown).
+  // Through a WorkspaceEdit, so open editors follow and other extensions can update references.
+  reg('renameFile', async (n) => {
+    if (!n) {
+      // From F2: the focused item is not known to extensions, so ask for a single selection.
+      if (view.selection.length > 1) { vscode.window.showInformationMessage(t('Clips: select one item to rename.')); return; }
+      n = view.selection[0];
+    }
+    if (!n || n.missing) return;
+    if (protectedRoot(n.abs)) throw new Error(t('{0} is an opened folder (or contains one) and cannot be renamed here.', n.abs));
+    const base = path.basename(n.abs);
+    const ext = n.dir ? '' : path.extname(base);
+    const why = (r) => r.error === 'empty' ? t('Enter a name.')
+      : r.error === 'invalid' ? t('"{0}" cannot be used as a name.', r.name)
+        : r.error === 'exists' ? t('"{0}" already exists here.', r.name) : null;
+    const v = await vscode.window.showInputBox({
+      title: t('Rename'), prompt: t('New name for {0}', n.abs), value: base,
+      valueSelection: [0, ext && ext !== base ? base.length - ext.length : base.length],
+      validateInput: (s) => (s.trim() ? why(creator.checkRename(n.abs, s)) : null),
+    });
+    if (v === undefined || !v.trim()) return; // names are used as typed, spaces included
+    const r = creator.checkRename(n.abs, v);
+    if (r.same) return;
+    if (r.error) throw new Error(why(r));
+    // Worked out before the rename, while the old paths still resolve: clips at or under the
+    // renamed entry, however they write the path to it, keep their own spelling.
+    const oldEnt = P.entry(n.abs);
+    const moveTo = (a) => {
+      const anc = P.ancestorAt(a, oldEnt);
+      return anc && path.join(path.dirname(anc), path.basename(r.abs), path.relative(anc, path.resolve(a)));
+    };
+    const unread = [];
+    const plans = [];
+    for (const s of tree.stores) {
+      let d;
+      try { d = s.read(); } catch { unread.push(s.file); continue; }
+      const pairs = d.clips.map((c) => { const to = moveTo(s.toAbs(c.path)); return to && [c.path, s.toStored(to)]; }).filter(Boolean);
+      if (pairs.length) plans.push([s, pairs]);
+    }
+    const grids = [...gallery.panels].filter(([folder]) => P.ancestorAt(folder, oldEnt)).map(([, gp]) => gp);
+
+    const edit = new vscode.WorkspaceEdit();
+    edit.renameFile(vscode.Uri.file(n.abs), vscode.Uri.file(r.abs), { overwrite: false });
+    if (!await vscode.workspace.applyEdit(edit)) throw new Error(t('Could not rename {0}.', n.abs));
+    for (const [s2, pairs] of plans) s2.repath(pairs);
+    if (unread.length) vscode.window.showWarningMessage(t('Clips: {0} could not be read, so its clips were not updated to the new name.', unread.join(', ')));
+    for (const gp of grids) gp.panel.dispose();
+    tree.refresh();
+    const moved = n.root ? null : tree.nodeAt(n.store, n.clip, r.abs);
+    if (moved) await view.reveal(moved, { select: true, focus: true }).then(undefined, () => {});
+  });
   // Deletes the files themselves (not just the clip). To the trash locally; a remote machine has none.
   reg('delete', async (n, ns) => {
     const sel = (n ? targets(n, ns) : [...view.selection]).filter((x) => x && !x.missing);
-    // Compared by real path (symbolic links resolved), ignoring case where the file system usually does.
-    const fold = process.platform === 'linux' ? (p) => p : (p) => p.toLowerCase();
-    const real = (p) => { try { return fold(fs.realpathSync.native(p)); } catch { return fold(path.resolve(p)); } };
-    const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
-    const all = [...new Set(sel.map((x) => x.abs))];
-    const covered = (p) => all.some((q) => q !== p && inside(real(p), real(q)));
-    const paths = all.filter((p) => !covered(p)); // a folder covers its contents
+    // Entries are compared with the folders above them resolved; a symbolic link itself is what gets deleted.
+    // One per entry (the same place written two ways counts once), and a folder covers its contents.
+    const byEnt = new Map();
+    for (const x of sel) { const e = P.entry(x.abs); if (!byEnt.has(e)) byEnt.set(e, x.abs); }
+    const paths = [...byEnt].filter(([e]) => ![...byEnt.keys()].some((q) => q !== e && P.inside(e, q))).map(([, p]) => p);
     if (!paths.length) return;
-    const reals = paths.map(real);
-    const under = (p) => { const r = real(p); return reals.some((q) => inside(r, q)); };
-    const roots = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath);
-    const guarded = paths.find((p, i) => roots.some((r) => inside(real(r), reals[i])));
+    const ents = paths.map(P.entry);
+    const under = (p) => P.dependsOn(p, ents); // opening p passes through something deleted
+    const guarded = paths.find(protectedRoot);
     if (guarded) throw new Error(t('{0} is an opened folder (or contains one) and cannot be deleted here.', guarded));
 
     const trash = !tree.isRemote() && vscode.workspace.getConfiguration('files').get('enableTrash') !== false;
@@ -450,6 +508,13 @@ function activate(context) {
     ].filter(Boolean).join('\n\n');
     const go = trash ? t('Move to Trash') : t('Delete');
     if (await vscode.window.showWarningMessage(msg, { modal: true, detail }, go) !== go) return;
+    // Worked out before deleting, while the paths still resolve.
+    const doomed = tree.stores.map((s) => {
+      let d;
+      try { d = s.read(); } catch { return [s, []]; }
+      return [s, d.clips.map((c) => c.path).filter((c) => under(s.toAbs(c)))];
+    });
+    const grids = [...gallery.panels].filter(([folder]) => under(folder));
 
     // Discard unsaved changes first; a later save would otherwise bring the files back.
     for (const d of dirtyText) {
@@ -482,15 +547,12 @@ function activate(context) {
         try { await del(p, false); done++; } catch (e) { failed.push(`${shown(p)}: ${e.message}`); }
       }
     }
-    // Clips that pointed at what is gone are taken off the list.
-    for (const s of tree.stores) {
-      let d;
-      try { d = s.read(); } catch { continue; }
-      const gone = d.clips.map((c) => c.path).filter((c) => isDir(s.toAbs(c)) === null && paths.some((p) => inside(s.toAbs(c), p)));
+    // Clips that pointed at what is gone are taken off the list; grids of deleted folders are closed.
+    for (const [s, list] of doomed) {
+      const gone = list.filter((c) => isDir(s.toAbs(c)) === null);
       if (gone.length) s.remove(gone);
     }
-    // Thumbnail grids of deleted folders.
-    for (const [folder, gp] of [...gallery.panels]) if (!fs.existsSync(folder)) gp.panel.dispose();
+    for (const [folder, gp] of grids) if (!fs.existsSync(folder)) gp.panel.dispose();
     tree.refresh();
     if (done) vscode.window.setStatusBarMessage(`$(trash) ${t('Deleted {0} item(s)', done)}`, 4000);
     if (failed.length) vscode.window.showErrorMessage(t('Clips: {0} item(s) could not be deleted. {1}', failed.length, failed[0]));

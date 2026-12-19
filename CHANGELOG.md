@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- Rename... in the right-click menu of Clips items, and F2: renames the file or folder itself (Change Display Name still changes only how a clip is shown). Open editors follow with their unsaved changes, and clips at or under the old path follow, keeping their display names and the current mark. Opened workspace folders cannot be renamed.
+
 ## 0.8.0
 
 - Delete... in the right-click menu of Clips items, and the Delete key (Cmd+Backspace on macOS): deletes the files themselves after a confirmation, for one item or a selection. Locally they go to the trash; on a remote machine, which has no trash, they are deleted permanently and the confirmation says so. Clips that pointed at what was deleted are taken off the list. Opened workspace folders cannot be deleted.

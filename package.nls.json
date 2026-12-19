@@ -30,5 +30,6 @@
   "sort.dateAsc": "Date modified, oldest first",
   "sort.dateDesc": "Date modified, newest first",
   "config.sort": "How Clips and the folders in it are sorted. The current item always stays on top, and folders come before files. Inside folders, `clip` sorts by name.",
-  "delete": "Delete..."
+  "delete": "Delete...",
+  "renameFile": "Rename..."
 }

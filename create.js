@@ -33,6 +33,30 @@ function check(dir, input) {
   return SEP.test(text[text.length - 1]) ? { abs, folder: true } : { abs };
 }
 
+// A new name for an existing file or folder: one plain name in the same folder.
+// Returns { abs }, { same: true } when nothing changes, or { error, name } as check() does.
+// A change of case only is allowed even where the file system ignores case.
+function checkRename(oldAbs, input) {
+  // Used as typed: leading and trailing spaces are part of a name on most file systems.
+  const name = String(input || '');
+  if (!name.trim()) return { error: 'empty' };
+  if (name === path.basename(oldAbs)) return { same: true };
+  if (SEP.test(name) || name === '.' || name === '..' || BAD.test(name) || (WIN && (/[. ]$/.test(name) || RESERVED.test(name)))) return { error: 'invalid', name };
+  const abs = path.join(path.dirname(oldAbs), name);
+  let taken = false;
+  try { fs.lstatSync(abs); taken = true; } catch { /* free */ }
+  if (taken) {
+    let sameFile = false;
+    // Same entry with only the case changed; a hard link under another name does not count.
+    try {
+      const a = fs.lstatSync(abs), b = fs.lstatSync(oldAbs);
+      sameFile = a.ino === b.ino && a.dev === b.dev && path.basename(abs).toLowerCase() === path.basename(oldAbs).toLowerCase();
+    } catch { /* no */ }
+    if (!sameFile) return { error: 'exists', name };
+  }
+  return { abs };
+}
+
 // Never overwrites: the last step fails if something appeared in the meantime.
 function create(abs, kind) {
   fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -40,4 +64,4 @@ function create(abs, kind) {
   else fs.writeFileSync(abs, '', { flag: 'wx' });
 }
 
-module.exports = { check, create };
+module.exports = { check, checkRename, create };

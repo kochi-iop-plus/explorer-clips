@@ -71,5 +71,11 @@
   "Clips: {0} item(s) could not be deleted. {1}": "クリップ: {0} 個の項目を削除できませんでした。{1}",
   "\"{0}\"": "「{0}」",
   "{0} file(s) have unsaved changes, which will be discarded.": "{0} 個のファイルに保存していない変更があります。変更は破棄されます。",
-  "{0} could not be moved to the trash. Delete permanently?": "{0} をごみ箱へ移せませんでした。完全に削除しますか？"
+  "{0} could not be moved to the trash. Delete permanently?": "{0} をごみ箱へ移せませんでした。完全に削除しますか？",
+  "{0} is an opened folder (or contains one) and cannot be renamed here.": "{0} は開いているフォルダ（またはそれを含むフォルダ）なので、ここからは名前を変えられません。",
+  "Rename": "名前の変更",
+  "New name for {0}": "{0} の新しい名前",
+  "Could not rename {0}.": "{0} の名前を変えられませんでした。",
+  "Clips: select one item to rename.": "クリップ: 名前を変える項目を1つだけ選んでください。",
+  "Clips: {0} could not be read, so its clips were not updated to the new name.": "クリップ: {0} を読めなかったため、そのクリップは新しい名前へ付け替えていません。"
 }

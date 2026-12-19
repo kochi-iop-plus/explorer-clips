@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --test test/store.test.js test/thumbs.test.js test/create.test.js test/sort.test.js test/upload.test.js",
+    "test": "node --test test/store.test.js test/thumbs.test.js test/create.test.js test/sort.test.js test/upload.test.js test/paths.test.js",
     "test:integration": "node test/integration/run.js",
     "package": "npx --yes @vscode/vsce package"
   },
@@ -129,6 +129,12 @@
         "title": "%sort%",
         "category": "%category%",
         "icon": "$(sort-precedence)"
+      },
+      {
+        "command": "explorerClips.renameFile",
+        "title": "%renameFile%",
+        "category": "%category%",
+        "icon": "$(edit)"
       },
       {
         "command": "explorerClips.delete",
@@ -319,6 +325,11 @@
           "group": "4_edit@2"
         },
         {
+          "command": "explorerClips.renameFile",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "5_delete@0"
+        },
+        {
           "command": "explorerClips.delete",
           "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
           "group": "5_delete@1"
@@ -380,6 +391,10 @@
         {
           "command": "explorerClips.delete",
           "when": "false"
+        },
+        {
+          "command": "explorerClips.renameFile",
+          "when": "false"
         }
       ]
     },
@@ -398,6 +413,11 @@
         "command": "explorerClips.delete",
         "key": "delete",
         "mac": "cmd+backspace",
+        "when": "focusedView == explorerClips && !inputFocus"
+      },
+      {
+        "command": "explorerClips.renameFile",
+        "key": "f2",
         "when": "focusedView == explorerClips && !inputFocus"
       }
     ]
