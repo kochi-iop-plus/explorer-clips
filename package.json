@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.4.1",
+  "version": "0.7.0",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --test test/store.test.js test/thumbs.test.js",
+    "test": "node --test test/store.test.js test/thumbs.test.js test/create.test.js test/sort.test.js test/upload.test.js",
     "test:integration": "node test/integration/run.js",
     "package": "npx --yes @vscode/vsce package"
   },
@@ -57,6 +57,18 @@
         "title": "%clearCurrent%",
         "category": "%category%",
         "icon": "$(star-full)"
+      },
+      {
+        "command": "explorerClips.newFile",
+        "title": "%newFile%",
+        "category": "%category%",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "explorerClips.newFolder",
+        "title": "%newFolder%",
+        "category": "%category%",
+        "icon": "$(new-folder)"
       },
       {
         "command": "explorerClips.reveal",
@@ -113,6 +125,12 @@
         "icon": "$(close)"
       },
       {
+        "command": "explorerClips.sort",
+        "title": "%sort%",
+        "category": "%category%",
+        "icon": "$(sort-precedence)"
+      },
+      {
         "command": "explorerClips.refresh",
         "title": "%refresh%",
         "category": "%category%",
@@ -125,6 +143,30 @@
         "icon": "$(json)"
       }
     ],
+    "configuration": {
+      "title": "%view%",
+      "properties": {
+        "explorerClips.sort": {
+          "type": "string",
+          "default": "clip",
+          "enum": [
+            "clip",
+            "nameAsc",
+            "nameDesc",
+            "dateAsc",
+            "dateDesc"
+          ],
+          "enumDescriptions": [
+            "%sort.clip%",
+            "%sort.nameAsc%",
+            "%sort.nameDesc%",
+            "%sort.dateAsc%",
+            "%sort.dateDesc%"
+          ],
+          "markdownDescription": "%config.sort%"
+        }
+      }
+    },
     "views": {
       "explorer": [
         {
@@ -174,9 +216,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "explorerClips.refresh",
+          "command": "explorerClips.sort",
           "when": "view == explorerClips",
           "group": "navigation@2"
+        },
+        {
+          "command": "explorerClips.refresh",
+          "when": "view == explorerClips",
+          "group": "navigation@3"
         },
         {
           "command": "explorerClips.editFile",
@@ -214,6 +261,16 @@
           "command": "explorerClips.add",
           "when": "view == explorerClips && viewItem =~ /^child/",
           "group": "1_clip@2"
+        },
+        {
+          "command": "explorerClips.newFile",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "0_new@1"
+        },
+        {
+          "command": "explorerClips.newFolder",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "0_new@2"
         },
         {
           "command": "explorerClips.thumbnails",
@@ -257,6 +314,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "explorerClips.newFile",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.newFolder",
+          "when": "false"
+        },
         {
           "command": "explorerClips.setCurrent",
           "when": "false"

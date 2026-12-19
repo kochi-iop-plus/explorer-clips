@@ -70,6 +70,216 @@ exports.run = async () => {
   assert.match(shown[1], /outside/);
   await vscode.workspace.getConfiguration('files').update('exclude', undefined, vscode.ConfigurationTarget.Workspace);
 
+  // New file / folder: inside a folder item, next to a file item, nested names, refusals.
+  {
+    const answers = [];
+    const prompts = [];
+    const origBox = vscode.window.showInputBox;
+    vscode.window.showInputBox = (o) => { prompts.push(o); return Promise.resolve(answers.shift()); };
+    const errs = [];
+    const origErr = vscode.window.showErrorMessage;
+    vscode.window.showErrorMessage = (m) => { errs.push(m); return Promise.resolve(); };
+    try {
+      const srcNode = await root('src');
+      answers.push('made/deep/hello.txt');
+      await run('newFile', srcNode);
+      const made = path.join(app, 'src', 'made', 'deep', 'hello.txt');
+      assert.equal(fs.readFileSync(made, 'utf8'), '');
+      assert.equal(vscode.window.activeTextEditor.document.uri.fsPath, made);
+      assert.equal(prompts[0].validateInput('made/deep/hello.txt'), prompts[0].validateInput('file2.js').replace('file2.js', 'made/deep/hello.txt'));
+      assert.match(prompts[0].validateInput('../x'), /\.\./);
+      assert.equal(prompts[0].validateInput('ok.txt'), null);
+
+      answers.push('newdir/inner');
+      await run('newFolder', srcNode);
+      assert(fs.statSync(path.join(app, 'src', 'newdir', 'inner')).isDirectory());
+      const sel = (await new Promise((r) => setTimeout(r, 300)), tree.nodeAt(srcNode.store, srcNode.clip, path.join(app, 'src', 'newdir', 'inner')));
+      assert.equal(sel.id, `${srcNode.id}/newdir/inner`);
+      assert.equal(tree.getParent(sel).id, `${srcNode.id}/newdir`);
+      assert.equal((await tree.getParent(tree.getParent(sel))).id, srcNode.id);
+      const { view } = await ext.activate();
+      assert.deepEqual(view.selection.map((x) => x.id), [sel.id], 'the new folder was not selected in the tree');
+
+      // "name/" in New File makes a folder; an empty Enter does nothing.
+      answers.push('notes/');
+      await run('newFile', srcNode);
+      assert(fs.statSync(path.join(app, 'src', 'notes')).isDirectory());
+      answers.push('   ');
+      await run('newFile', srcNode);
+      assert.equal(errs.length, 0, JSON.stringify(errs));
+
+      // Names with '::' get their own id (it used to be the separator).
+      answers.push('a::b');
+      await run('newFolder', srcNode);
+      const odd = (await tree.getChildren(srcNode)).find((x) => path.basename(x.abs) === 'a::b');
+      assert.equal(odd.id, `${srcNode.id}/a%3A%3Ab`);
+      assert.equal(tree.nodeAt(srcNode.store, srcNode.clip, odd.abs).id, odd.id);
+
+      // A child file: created next to it.
+      const child = (await tree.getChildren(srcNode)).find((x) => path.basename(x.abs) === 'file2.js');
+      answers.push('sibling.js');
+      await run('newFile', child);
+      assert(fs.existsSync(path.join(app, 'src', 'sibling.js')));
+
+      // Existing names are refused without touching the file; cancel does nothing.
+      fs.writeFileSync(path.join(app, 'src', 'sibling.js'), 'keep');
+      answers.push('sibling.js');
+      await run('newFile', srcNode);
+      assert.equal(fs.readFileSync(path.join(app, 'src', 'sibling.js'), 'utf8'), 'keep');
+      assert.equal(errs.length, 1, JSON.stringify(errs));
+      answers.push(undefined);
+      await run('newFolder', srcNode);
+      assert.equal(errs.length, 1);
+    } finally {
+      vscode.window.showInputBox = origBox;
+      vscode.window.showErrorMessage = origErr;
+    }
+    for (const p of ['made', 'newdir', 'sibling.js', 'notes', 'a::b']) fs.rmSync(path.join(app, 'src', p), { recursive: true, force: true });
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  }
+
+  // Upload: in a remote window, files dropped from the local computer are copied into the folder.
+  {
+    const fake = (files, lines) => {
+      const items = files.map((f) => ({ asFile: () => ({ name: f.name, uri: vscode.Uri.file('/local/' + f.name), data: async () => { if (f.folder) throw new Error('NotReadableError'); return Buffer.from(f.body); } }), asString: async () => '' }));
+      return {
+        get: (m) => (m === 'text/uri-list' ? { asString: async () => lines.join('\r\n'), asFile: () => undefined } : undefined),
+        forEach: (cb) => items.forEach((it, i) => cb(it, `application/x-${i}`)),
+      };
+    };
+    const docs = await root('docs');
+    const dest = path.join(app, 'docs');
+    const keep = saved(app);
+    const msgs = [];
+    const orig = { info: vscode.window.showInformationMessage, warn: vscode.window.showWarningMessage };
+    let answer = 'Keep Both';
+    vscode.window.showInformationMessage = (m) => { msgs.push(m); return Promise.resolve(); };
+    vscode.window.showWarningMessage = (m) => { msgs.push(m); return Promise.resolve(answer); };
+    tree.isRemote = () => true;
+    try {
+      await tree.handleDrop(docs, fake([{ name: 'up1.txt', body: 'one' }, { name: 'up2.bin', body: 'two' }], ['file:///C:/Users/me/up1.txt', 'file:///C:/Users/me/up2.bin']));
+      assert.equal(fs.readFileSync(path.join(dest, 'up1.txt'), 'utf8'), 'one');
+      assert.equal(fs.readFileSync(path.join(dest, 'up2.bin'), 'utf8'), 'two');
+      assert.deepEqual(saved(app), keep, 'local paths must not be added as clips');
+
+      // A clash: Keep Both, then Overwrite, then Skip.
+      await tree.handleDrop(docs, fake([{ name: 'up1.txt', body: 'again' }], []));
+      assert.equal(fs.readFileSync(path.join(dest, 'up1 (1).txt'), 'utf8'), 'again');
+      answer = 'Overwrite';
+      await tree.handleDrop(docs, fake([{ name: 'up1.txt', body: 'new' }], []));
+      assert.equal(fs.readFileSync(path.join(dest, 'up1.txt'), 'utf8'), 'new');
+      answer = 'Skip';
+      await tree.handleDrop(docs, fake([{ name: 'up1.txt', body: 'nope' }], []));
+      assert.equal(fs.readFileSync(path.join(dest, 'up1.txt'), 'utf8'), 'new');
+      answer = undefined; // Cancel
+      await tree.handleDrop(docs, fake([{ name: 'up1.txt', body: 'nope' }, { name: 'up3.txt', body: 'x' }], []));
+      assert(!fs.existsSync(path.join(dest, 'up3.txt')), 'cancel must stop the upload');
+
+      // Onto a file: next to it. Onto nothing: refused. Folders: reported.
+      await tree.handleDrop(await root('README.md'), fake([{ name: 'beside.txt', body: 'b' }], []));
+      assert(fs.existsSync(path.join(app, 'beside.txt')));
+      const before = msgs.length;
+      await tree.handleDrop(undefined, fake([{ name: 'lost.txt', body: 'l' }], []));
+      assert(!fs.existsSync(path.join(app, 'lost.txt')));
+      assert.match(msgs[before], /onto a folder/);
+      // A folder comes as a file item whose contents cannot be read; same-named file is not touched.
+      fs.writeFileSync(path.join(dest, 'photos'), 'keep');
+      const asked = msgs.length;
+      await tree.handleDrop(docs, fake([{ name: 'up4.txt', body: '4' }, { name: 'photos', folder: true }], ['file:///C:/Users/me/up4.txt', 'file:///C:/Users/me/photos']));
+      assert(fs.existsSync(path.join(dest, 'up4.txt')));
+      assert.equal(fs.readFileSync(path.join(dest, 'photos'), 'utf8'), 'keep');
+      assert.equal(msgs.length, asked + 1, JSON.stringify(msgs.slice(asked)));
+      assert.match(msgs[msgs.length - 1], /could not be read, such as folders/);
+      // A local editor tab (URI only, no contents) gets the same notice, not a wrong upload.
+      await tree.handleDrop(docs, fake([], ['file:///C:/Users/me/open-tab.txt']));
+      assert.match(msgs[msgs.length - 1], /could not be read/);
+
+      // From the Explorer of the remote window (vscode-remote): still added as a clip.
+      await tree.handleDrop(undefined, fake([], [vscode.Uri.file(path.join(app, 'src', 'api')).with({ scheme: 'vscode-remote', authority: 'ssh-remote+x' }).toString()]));
+      assert.deepEqual(saved(app), [...keep, 'src/api']);
+      await run('remove', await root('src/api'));
+    } finally {
+      tree.isRemote = () => !!vscode.env.remoteName;
+      vscode.window.showInformationMessage = orig.info;
+      vscode.window.showWarningMessage = orig.warn;
+    }
+    for (const f of ['up1.txt', 'up1 (1).txt', 'up2.bin', 'up4.txt', 'photos']) fs.rmSync(path.join(dest, f), { force: true });
+    fs.rmSync(path.join(app, 'beside.txt'), { force: true });
+    assert.deepEqual(fs.readdirSync(dest).filter((f) => f.startsWith('.clips-upload-')), []);
+  }
+
+  // Sorting: the list and folder contents follow explorerClips.sort; current stays on top.
+  {
+    const cfg = () => vscode.workspace.getConfiguration('explorerClips');
+    const names = async (n) => (await tree.getChildren(n)).map((x) => path.basename(x.abs));
+    const appRoots = async () => (await tree.getChildren()).filter((x) => x.store.root === app).map((x) => x.clip);
+    const srcNode = await root('src');
+    fs.rmSync(path.join(app, 'src', 'new.js'), { force: true }); // left by the watcher test
+    const t0 = Date.now() / 1000;
+    fs.utimesSync(path.join(app, 'src', 'file10.js'), t0 - 300, t0 - 300);
+    fs.utimesSync(path.join(app, 'src', 'file2.js'), t0 - 100, t0 - 100);
+    fs.utimesSync(path.join(app, 'docs'), t0 - 200, t0 - 200);
+    fs.utimesSync(path.join(app, 'README.md'), t0 - 50, t0 - 50);
+    const before = await appRoots();
+    assert.equal(before[0], 'src'); // current
+
+    const set = async (m) => { await cfg().update('sort', m, vscode.ConfigurationTarget.Global); await sleep(200); };
+    await set('nameDesc');
+    assert.deepEqual(await names(srcNode), ['api', 'file10.js', 'file2.js']);
+    assert.deepEqual(await appRoots(), ['src', 'README.md', 'docs']);
+    await set('nameAsc');
+    assert.deepEqual(await appRoots(), ['src', 'docs', 'README.md']);
+    await set('dateAsc');
+    assert.deepEqual(await names(srcNode), ['api', 'file10.js', 'file2.js']);
+    assert.deepEqual(await appRoots(), ['src', 'docs', 'README.md']);
+    await set('dateDesc');
+    assert.deepEqual(await names(srcNode), ['api', 'file2.js', 'file10.js']);
+    assert.deepEqual(await appRoots(), ['src', 'README.md', 'docs']);
+    const { view: v } = await ext.activate();
+    assert.equal(v.description, 'Newest first');
+    // By date, a change inside an expanded folder redraws the whole tree (undefined), throttled.
+    const evs = [];
+    const sub2 = tree.onDidChangeTreeData((e) => evs.push(e));
+    await tree.getChildren(srcNode); // starts watching src
+    await sleep(500);
+    for (let i = 0; i < 8; i++) { fs.appendFileSync(path.join(app, 'src', 'file10.js'), 'x'); await sleep(100); }
+    for (let i = 0; i < 30 && !evs.length; i++) await sleep(100);
+    sub2.dispose();
+    assert(evs.length >= 1 && evs.includes(undefined), `expected a full redraw while writing, got ${evs.length}`);
+    assert.deepEqual(await names(srcNode), ['api', 'file10.js', 'file2.js']);
+    assert.deepEqual(saved(app), before, 'sorting must not change clips.json');
+
+    // The Sort... picker writes the setting.
+    const origPick = vscode.window.showQuickPick;
+    vscode.window.showQuickPick = (items) => Promise.resolve(items.find((x) => x.m === 'nameAsc'));
+    try { await run('sort'); } finally { vscode.window.showQuickPick = origPick; }
+    await sleep(200);
+    assert.equal(cfg().get('sort'), 'nameAsc');
+
+    // Dragging in a sorted view moves nothing; it offers to switch to clip order.
+    const keep = saved(app);
+    const offered = [];
+    const origInfo = vscode.window.showInformationMessage;
+    const drag = async (answer) => {
+      vscode.window.showInformationMessage = (m, ...b) => { offered.push(m); return Promise.resolve(answer ? b[0] : undefined); };
+      try {
+        const d3 = new vscode.DataTransfer();
+        tree.handleDrag([await root('README.md')], d3);
+        await tree.handleDrop(await root('docs'), d3);
+      } finally { vscode.window.showInformationMessage = origInfo; }
+      await sleep(200);
+    };
+    await drag(false);
+    assert.equal(cfg().get('sort'), 'nameAsc');
+    await drag(true);
+    assert.equal(cfg().get('sort'), 'clip');
+    assert.equal(offered.length, 2);
+    assert.deepEqual(saved(app), keep, 'a drop in a sorted view must not reorder');
+    assert.equal(v.description, undefined);
+    assert.deepEqual(await appRoots(), saved(app));
+    await cfg().update('sort', undefined, vscode.ConfigurationTarget.Global);
+  }
+
   // Thumbnail grid: the webview asks for the tiles it shows; collect what the panel answers.
   const { gallery } = await ext.activate();
   const img = path.join(app, 'img');

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+- Upload by drag and drop: in a remote window (SSH, WSL, containers), drop files from your computer onto a folder in Clips to copy them there. Dropped on a file, they go next to it. A name that already exists asks whether to overwrite, keep both or skip. Folders cannot be uploaded this way.
+- Files dropped from your computer in a remote window are no longer added as clips that do not exist on the remote machine
+
+## 0.6.0
+
+- Sort... at the top of Clips: clip order (as added or dragged), name A to Z or Z to A, date modified oldest or newest first. It applies to the list and to the folders opened in it. The current item stays on top, and folders come before files. The choice is kept in the `explorerClips.sort` setting and shown next to the view title.
+- In a sorted view, dragging does not reorder; it offers to switch to clip order
+- New File...: a name ending in `/` makes a folder, as in the Explorer
+
+## 0.5.0
+
+- New File... and New Folder... in the right-click menu of Clips items: inside a folder, or next to a file. Names like `a/b/c.txt` also create the folders on the way. New files open in the editor; new folders are selected in Clips.
+
 ## 0.4.1
 
 - Left/Right show the previous or next image of the thumbnail grid, both in VS Code's image preview and in the grid. The keys apply only to images opened from a grid.

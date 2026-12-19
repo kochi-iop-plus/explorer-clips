@@ -4,11 +4,20 @@ const path = require('path');
 const fs = require('fs');
 const { Store, makeExcluder } = require('./store');
 const { Gallery } = require('./gallery');
+const creator = require('./create');
+const sorter = require('./sort');
+const uploader = require('./upload');
 
 const { t } = vscode.l10n;
 const VIEW = 'explorerClips';
 const MIME = `application/vnd.code.tree.${VIEW.toLowerCase()}`;
 const URI_LIST = 'text/uri-list';
+
+const sortMode = () => sorter.mode(vscode.workspace.getConfiguration(VIEW).get('sort'));
+const mtimeOf = async (p) => { try { return (await fs.promises.stat(p)).mtimeMs; } catch { return undefined; } };
+
+// Tree ids: the clip, then one encoded name per level, so names containing '::' or '/' never collide.
+const rootId = (store, clip) => `${store.root}::${encodeURIComponent(clip)}`;
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return null; } };
 
@@ -30,7 +39,8 @@ class ClipTree {
     this.watchers = new Map();
     this.storeWatchers = [];
     this.stores = [];
-    this.dropMimeTypes = [MIME, URI_LIST];
+    this.dropMimeTypes = [MIME, URI_LIST, 'files'];
+    this.isRemote = () => !!vscode.env.remoteName; // replaced by the integration test
     this.dragMimeTypes = [MIME, URI_LIST];
     this.loadFolders();
   }
@@ -73,7 +83,7 @@ class ClipTree {
     }
   }
 
-  roots() {
+  async roots() {
     const all = this.stores.flatMap((store) => {
       let d;
       try { d = store.read(); } catch (e) {
@@ -83,10 +93,14 @@ class ClipTree {
       return d.clips.map((c) => {
         const abs = store.toAbs(c.path);
         const dir = isDir(abs);
-        return { id: `${store.root}::${c.path}`, store, clip: c.path, root: true, abs, dir: dir === true, missing: dir === null, name: c.name, current: c.path === d.current };
+        return { id: rootId(store, c.path), store, clip: c.path, root: true, abs, dir: dir === true, missing: dir === null, name: c.name, current: c.path === d.current };
       });
     });
-    return [...all.filter((n) => n.current), ...all.filter((n) => !n.current)];
+    const m = sortMode();
+    if (m === 'clip') return sorter.sortRoots(m, all);
+    const dates = sorter.byDate(m) ? await Promise.all(all.map((n) => mtimeOf(n.abs))) : [];
+    const keyed = all.map((n, i) => ({ n, label: n.name || path.basename(n.abs), mtime: dates[i], dir: n.dir, current: n.current }));
+    return sorter.sortRoots(m, keyed).map((k) => k.n);
   }
 
   async getChildren(node) {
@@ -95,9 +109,29 @@ class ClipTree {
     const uri = vscode.Uri.file(node.abs);
     const excluded = makeExcluder(vscode.workspace.getConfiguration('files', uri).get('exclude'));
     const entries = (await vscode.workspace.fs.readDirectory(uri)).filter(([n]) => !excluded(n));
-    return entries
-      .map(([n, type]) => ({ id: `${node.id}::${n}`, store: node.store, clip: node.clip, abs: path.join(node.abs, n), dir: (type & vscode.FileType.Directory) !== 0 }))
-      .sort((a, b) => b.dir - a.dir || path.basename(a.abs).localeCompare(path.basename(b.abs), undefined, { numeric: true, sensitivity: 'base' }));
+    const nodes = entries.map(([n, type]) => ({ id: `${node.id}/${encodeURIComponent(n)}`, store: node.store, clip: node.clip, abs: path.join(node.abs, n), dir: (type & vscode.FileType.Directory) !== 0 }));
+    const m = sortMode();
+    const dates = sorter.byDate(m) ? await Promise.all(nodes.map((n) => mtimeOf(n.abs))) : [];
+    const keyed = nodes.map((n, i) => ({ n, label: path.basename(n.abs), mtime: dates[i], dir: n.dir }));
+    return sorter.sortChildren(m, keyed).map((k) => k.n);
+  }
+
+  // Needed by TreeView.reveal. Ids follow getChildren: the root's id, then '/name' per level.
+  getParent(n) {
+    if (n.root) return undefined;
+    const rootAbs = n.store.toAbs(n.clip);
+    const up = path.dirname(n.abs);
+    if (up !== rootAbs) return this.nodeAt(n.store, n.clip, up);
+    return this.roots().then((rs) => rs.find((r) => r.store === n.store && r.clip === n.clip));
+  }
+
+  // The tree node for a path inside a clipped folder, or null when it is outside.
+  nodeAt(store, clip, abs) {
+    const rootAbs = store.toAbs(clip);
+    const rel = path.relative(rootAbs, abs);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+    const id = [rootId(store, clip), ...rel.split(path.sep).map(encodeURIComponent)].join('/');
+    return { id, store, clip, abs, dir: isDir(abs) === true };
   }
 
   getTreeItem(n) {
@@ -123,11 +157,18 @@ class ClipTree {
   // Watches only the expanded levels, non-recursively, so large repositories stay cheap.
   watch(node) {
     this.unwatch(node);
-    const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(node.abs), '*'), false, true, false);
-    let timer;
-    const fire = () => { clearTimeout(timer); timer = setTimeout(() => this.emitter.fire(node), 300); };
+    // Changes to a file only matter when sorting by date; checked when the event comes.
+    const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(node.abs), '*'));
+    let timer = null;
+    // At most once per 300 ms, and never postponed by a steady stream of events.
+    // By date, a change here also moves this folder among its siblings, so redraw everything.
+    const fire = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; this.emitter.fire(sorter.byDate(sortMode()) ? undefined : node); }, 300);
+    };
     w.onDidCreate(fire);
     w.onDidDelete(fire);
+    w.onDidChange(() => { if (sorter.byDate(sortMode())) fire(); });
     this.watchers.set(node.id, { dispose() { clearTimeout(timer); w.dispose(); } });
   }
 
@@ -154,18 +195,106 @@ class ClipTree {
       const list = data.get(URI_LIST);
       const clips = own && parseClips(await own.asString());
       if (clips) {
+        // The saved order is not what a sorted view shows, so a drop there would land somewhere
+        // unexpected. Leave the order alone and offer to switch.
+        if (sortMode() !== 'clip') {
+          const sw = t('Sort by Clip Order');
+          const r = await vscode.window.showInformationMessage(t('Clips: switch to clip order to reorder by dragging.'), sw);
+          if (r === sw) await setSort('clip');
+          return;
+        }
         // Reordering works within one workspace folder; each folder keeps its own list.
         for (const s of this.stores) {
           const mine = clips.filter((c) => c.root === s.root).map((c) => c.clip);
           if (mine.length && (!target || target.store === s)) s.move(mine, target && target.clip);
         }
-      } else if (list) {
-        const files = (await list.asString()).split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map(toFsPath).filter(Boolean);
-        if (files.length) this.add(files, target);
+      } else {
+        // In a remote window, file: URIs are on the local computer: those are uploads, not clips.
+        const lines = list ? (await list.asString()).split(/\r?\n/).filter((l) => l && !l.startsWith('#')) : [];
+        const remote = this.isRemote();
+        const local = remote ? lines.filter((l) => vscode.Uri.parse(l).scheme === 'file') : [];
+        const files = [];
+        data.forEach((item) => { const f = item.asFile(); if (f && !files.some((x) => x.uri && f.uri && x.uri.toString() === f.uri.toString())) files.push(f); });
+        if (remote && (files.length || local.length)) await this.upload(target, files, local.length);
+        else {
+          const paths = lines.map(toFsPath).filter(Boolean);
+          if (paths.length) this.add(paths, target);
+        }
       }
       this.refresh();
     });
   }
+}
+
+// Files dropped from the local computer into a remote window: copied into the folder dropped on.
+// listed: how many local file: URIs were dropped; those without readable contents are folders and the like.
+ClipTree.prototype.upload = async function (target, files, listed) {
+  if (!target) { vscode.window.showInformationMessage(t('Clips: drop the files onto a folder to upload them.')); return; }
+  if (target.missing) throw new Error(t('Not found: {0}', target.abs));
+  const dir = target.dir ? target.abs : path.dirname(target.abs);
+  uploader.cleanStale(dir);
+  let done = 0, skipped = 0, failed = 0, unread = Math.max(0, listed - files.length), firstError = '', all = null;
+  const OVER = t('Overwrite'), BOTH = t('Keep Both'), SKIP = t('Skip');
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: t('Uploading to {0}', dir), cancellable: true }, async (progress, token) => {
+    for (const [i, f] of files.entries()) {
+      if (token.isCancellationRequested) break;
+      const name = uploader.safeName(f.name);
+      if (!name) { skipped++; continue; }
+      progress.report({ message: `${name} (${i + 1}/${files.length})`, increment: 100 / files.length });
+      // Read first: a dropped folder also comes as a file item, and only reading it fails.
+      // The whole file is held in memory; the API offers no stream.
+      let bytes;
+      try { bytes = await f.data(); } catch { unread++; continue; }
+      if (token.isCancellationRequested) break;
+      let dest = path.join(dir, name);
+      let overwrite = false;
+      if (uploader.taken(dest)) {
+        if (isDir(dest)) { skipped++; continue; } // never replace a folder with a file
+        let a = all;
+        if (!a) {
+          const ALL = t('Apply to All');
+          const pick = await vscode.window.showWarningMessage(t('"{0}" already exists in {1}.', name, dir), { modal: true }, OVER, BOTH, SKIP, ...(files.length - i > 1 ? [ALL] : []));
+          if (!pick) break; // Cancel stops the upload
+          if (pick === ALL) {
+            const how = await vscode.window.showQuickPick([OVER, BOTH, SKIP], { title: t('For every name that already exists') });
+            if (!how) break;
+            all = a = how;
+          } else a = pick;
+        }
+        if (a === SKIP) { skipped++; continue; }
+        if (a === BOTH) dest = path.join(dir, uploader.freeName(dir, name));
+        else overwrite = true;
+      }
+      try {
+        await uploader.write(dest, bytes, overwrite);
+        done++;
+      } catch (e) { failed++; firstError = firstError || `${name}: ${e.message}`; }
+    }
+  });
+  const parts = [t('Uploaded {0} file(s) to {1}', done, path.basename(dir) || dir)];
+  if (skipped) parts.push(t('{0} skipped', skipped));
+  vscode.window.setStatusBarMessage(`$(cloud-upload) ${parts.join(' · ')}`, 5000);
+  if (failed) vscode.window.showErrorMessage(t('Clips: {0} file(s) could not be uploaded. {1}', failed, firstError));
+  if (unread) vscode.window.showInformationMessage(t('Clips: {0} item(s) could not be read, such as folders. Drop folders onto the Explorer tree instead.', unread));
+};
+
+// Writes where the effective value comes from, so a workspace setting is not left shadowing it.
+async function setSort(m) {
+  const cfg = vscode.workspace.getConfiguration(VIEW);
+  const i = cfg.inspect('sort') || {};
+  const target = i.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder
+    : i.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+  await cfg.update('sort', m, target);
+}
+
+function sortLabels() {
+  return {
+    clip: [t('Clip order'), ''],
+    nameAsc: [t('Name (A to Z)'), t('A to Z')],
+    nameDesc: [t('Name (Z to A)'), t('Z to A')],
+    dateAsc: [t('Date modified (oldest first)'), t('Oldest first')],
+    dateDesc: [t('Date modified (newest first)'), t('Newest first')],
+  };
 }
 
 function parseClips(text) {
@@ -177,6 +306,12 @@ function activate(context) {
   const view = vscode.window.createTreeView(VIEW, { treeDataProvider: tree, dragAndDropController: tree, canSelectMany: true, showCollapseAll: true });
   view.onDidCollapseElement((e) => tree.unwatch(e.element));
   context.subscriptions.push(tree, view, vscode.workspace.onDidChangeWorkspaceFolders(() => tree.loadFolders()));
+  const showSort = () => { view.description = sortLabels()[sortMode()][1] || undefined; };
+  showSort();
+  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(() => { if (sorter.byDate(sortMode())) tree.refresh(); }));
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (e.affectsConfiguration(`${VIEW}.sort`)) { showSort(); tree.refresh(); }
+  }));
 
   const reg = (name, fn) => context.subscriptions.push(vscode.commands.registerCommand(`${VIEW}.${name}`, (...a) => guard(() => fn(...a))));
   const edit = (name, fn) => reg(name, async (...a) => { await fn(...a); tree.refresh(); });
@@ -252,10 +387,47 @@ function activate(context) {
     if (isDir(folder) !== true) throw new Error(t('Not found: {0}', folder));
     gallery.open(folder);
   });
+  // From a Clips item: inside a folder, or next to a file.
+  const newItem = (kindAsked) => async (n) => {
+    let kind = kindAsked;
+    const dir = n.dir ? n.abs : path.dirname(n.abs);
+    const why = (r) => r.error === 'empty' ? t('Enter a name.')
+      : r.error === 'invalid' ? t('"{0}" cannot be used as a name.', r.name)
+        : r.error === 'exists' ? t('"{0}" already exists here.', r.name)
+          : r.error === 'notDir' ? t('"{0}" is a file, not a folder.', r.name) : null;
+    const v = await vscode.window.showInputBox({
+      title: kindAsked === 'dir' ? t('New Folder') : t('New File'),
+      prompt: t('Create in {0}. Use / to create subfolders too.', dir),
+      validateInput: (s) => (s.trim() ? why(creator.check(dir, s)) : null),
+    });
+    if (v === undefined || !v.trim()) return; // Esc, or Enter on an empty box: nothing to do
+    const r = creator.check(dir, v);
+    if (r.error) throw new Error(why(r));
+    if (r.folder) kind = 'dir'; // "notes/" asks for a folder, as in the Explorer
+    creator.create(r.abs, kind);
+    tree.refresh();
+    if (kind === 'file') {
+      await vscode.window.showTextDocument(vscode.Uri.file(r.abs), { preview: false });
+      return;
+    }
+    // Outside the clipped folder, or hidden by files.exclude: it cannot be selected, so say so.
+    const node = tree.nodeAt(n.store, n.clip, r.abs);
+    const shown = node && await view.reveal(node, { select: true, focus: true, expand: true }).then(() => true, () => false);
+    if (!shown) vscode.window.setStatusBarMessage(`$(new-folder) ${t('Created {0}', r.abs)}`, 4000);
+  };
+  reg('newFile', newItem('file'));
+  reg('newFolder', newItem('dir'));
   reg('terminal', (n) => vscode.window.createTerminal({ name: n.name || path.basename(n.abs), cwd: n.dir ? n.abs : path.dirname(n.abs) }).show());
   reg('copyPath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.abs).join('\n')));
   reg('copyRelativePath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.store.toStored(x.abs)).join('\n')));
   reg('refresh', () => tree.refresh());
+  reg('sort', async () => {
+    const now = sortMode();
+    const labels = sortLabels();
+    const items = sorter.MODES.map((m) => ({ label: `${m === now ? '$(check)' : '$(blank)'} ${labels[m][0]}`, m }));
+    const pick = await vscode.window.showQuickPick(items, { title: t('Sort Clips'), placeHolder: t('The current item always stays on top. Folders come before files.') });
+    if (pick && pick.m !== now) await setSort(pick.m);
+  });
   reg('editFile', async () => {
     if (!tree.stores.length) throw new Error(t('Open a folder first.'));
     const pick = tree.stores.length === 1 ? { store: tree.stores[0] }
@@ -265,7 +437,7 @@ function activate(context) {
     await vscode.window.showTextDocument(vscode.Uri.file(pick.store.file));
   });
 
-  return { tree, gallery }; // used by the integration test
+  return { tree, gallery, view }; // used by the integration test
 }
 
 module.exports = { activate, deactivate() {} };
