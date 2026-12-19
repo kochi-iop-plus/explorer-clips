@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -129,6 +129,12 @@
         "title": "%sort%",
         "category": "%category%",
         "icon": "$(sort-precedence)"
+      },
+      {
+        "command": "explorerClips.delete",
+        "title": "%delete%",
+        "category": "%category%",
+        "icon": "$(trash)"
       },
       {
         "command": "explorerClips.refresh",
@@ -311,6 +317,11 @@
           "command": "explorerClips.remove",
           "when": "view == explorerClips && viewItem =~ /^clip/",
           "group": "4_edit@2"
+        },
+        {
+          "command": "explorerClips.delete",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "5_delete@1"
         }
       ],
       "commandPalette": [
@@ -365,6 +376,10 @@
         {
           "command": "explorerClips.nextImage",
           "when": "explorerClips.galleryImage"
+        },
+        {
+          "command": "explorerClips.delete",
+          "when": "false"
         }
       ]
     },
@@ -378,6 +393,12 @@
         "command": "explorerClips.nextImage",
         "key": "right",
         "when": "editorAreaFocus && !textInputFocus && activeCustomEditorId == 'imagePreview.previewEditor' && explorerClips.galleryImage"
+      },
+      {
+        "command": "explorerClips.delete",
+        "key": "delete",
+        "mac": "cmd+backspace",
+        "when": "focusedView == explorerClips && !inputFocus"
       }
     ]
   },

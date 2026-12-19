@@ -57,5 +57,19 @@
   "Uploaded {0} file(s) to {1}": "{1} へ {0} 個アップロードしました",
   "{0} skipped": "{0} 個スキップ",
   "Clips: {0} file(s) could not be uploaded. {1}": "クリップ: {0} 個のファイルをアップロードできませんでした。{1}",
-  "Clips: {0} item(s) could not be read, such as folders. Drop folders onto the Explorer tree instead.": "クリップ: {0} 個の項目は中身を読めませんでした（フォルダなど）。フォルダはエクスプローラーのツリーへ落としてください。"
+  "Clips: {0} item(s) could not be read, such as folders. Drop folders onto the Explorer tree instead.": "クリップ: {0} 個の項目は中身を読めませんでした（フォルダなど）。フォルダはエクスプローラーのツリーへ落としてください。",
+  "{0} is an opened folder (or contains one) and cannot be deleted here.": "{0} は開いているフォルダ（またはそれを含むフォルダ）なので、ここからは削除できません。",
+  "{0} items": "{0} 個の項目",
+  "Move {0} to the trash?": "{0} をごみ箱へ移しますか？",
+  "Permanently delete {0}?": "{0} を完全に削除しますか？",
+  "This deletes the files themselves, not just the clips.": "クリップから外すのではなく、ファイルそのものを消します。",
+  "This cannot be undone.": "元に戻せません。",
+  "Move to Trash": "ごみ箱へ移動",
+  "Delete": "削除",
+  "Delete Permanently": "完全に削除",
+  "Deleted {0} item(s)": "{0} 個の項目を削除しました",
+  "Clips: {0} item(s) could not be deleted. {1}": "クリップ: {0} 個の項目を削除できませんでした。{1}",
+  "\"{0}\"": "「{0}」",
+  "{0} file(s) have unsaved changes, which will be discarded.": "{0} 個のファイルに保存していない変更があります。変更は破棄されます。",
+  "{0} could not be moved to the trash. Delete permanently?": "{0} をごみ箱へ移せませんでした。完全に削除しますか？"
 }

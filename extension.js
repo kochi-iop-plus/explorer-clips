@@ -417,6 +417,84 @@ function activate(context) {
   };
   reg('newFile', newItem('file'));
   reg('newFolder', newItem('dir'));
+  // Deletes the files themselves (not just the clip). To the trash locally; a remote machine has none.
+  reg('delete', async (n, ns) => {
+    const sel = (n ? targets(n, ns) : [...view.selection]).filter((x) => x && !x.missing);
+    // Compared by real path (symbolic links resolved), ignoring case where the file system usually does.
+    const fold = process.platform === 'linux' ? (p) => p : (p) => p.toLowerCase();
+    const real = (p) => { try { return fold(fs.realpathSync.native(p)); } catch { return fold(path.resolve(p)); } };
+    const inside = (p, dir) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+    const all = [...new Set(sel.map((x) => x.abs))];
+    const covered = (p) => all.some((q) => q !== p && inside(real(p), real(q)));
+    const paths = all.filter((p) => !covered(p)); // a folder covers its contents
+    if (!paths.length) return;
+    const reals = paths.map(real);
+    const under = (p) => { const r = real(p); return reals.some((q) => inside(r, q)); };
+    const roots = (vscode.workspace.workspaceFolders || []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath);
+    const guarded = paths.find((p, i) => roots.some((r) => inside(real(r), reals[i])));
+    if (guarded) throw new Error(t('{0} is an opened folder (or contains one) and cannot be deleted here.', guarded));
+
+    const trash = !tree.isRemote() && vscode.workspace.getConfiguration('files').get('enableTrash') !== false;
+    const dirtyText = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file' && under(d.uri.fsPath));
+    const dirtyBooks = (vscode.workspace.notebookDocuments || []).filter((d) => d.isDirty && d.uri.scheme === 'file' && under(d.uri.fsPath));
+    const dirty = dirtyText.length + dirtyBooks.length;
+    // Full paths (relative to the workspace when inside it), so same-named items can be told apart.
+    const shown = (p) => { const r = tree.storeFor(p) && tree.storeFor(p).relative(p); return r && r !== '.' ? r : p; };
+    const what = paths.length === 1 ? t('"{0}"', path.basename(paths[0])) : t('{0} items', paths.length);
+    const msg = trash ? t('Move {0} to the trash?', what) : t('Permanently delete {0}?', what);
+    const detail = [
+      paths.slice(0, 10).map(shown).join('\n') + (paths.length > 10 ? '\n...' : ''),
+      t('This deletes the files themselves, not just the clips.'),
+      dirty && t('{0} file(s) have unsaved changes, which will be discarded.', dirty),
+      !trash && t('This cannot be undone.'),
+    ].filter(Boolean).join('\n\n');
+    const go = trash ? t('Move to Trash') : t('Delete');
+    if (await vscode.window.showWarningMessage(msg, { modal: true, detail }, go) !== go) return;
+
+    // Discard unsaved changes first; a later save would otherwise bring the files back.
+    for (const d of dirtyText) {
+      await vscode.window.showTextDocument(d, { preview: false });
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
+    for (const d of dirtyBooks) {
+      await vscode.window.showNotebookDocument(d, { preview: false });
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    }
+
+    const failed = [];
+    const noTrash = [];
+    let done = 0;
+    const del = async (p, useTrash) => vscode.workspace.fs.delete(vscode.Uri.file(p), { recursive: true, useTrash });
+    for (const p of paths) {
+      try { await del(p, trash); done++; } catch (e) {
+        // Missing files and permission errors have nothing to do with the trash.
+        if (trash && !['FileNotFound', 'NoPermissions'].includes(e.code)) noTrash.push(p);
+        else failed.push(`${shown(p)}: ${e.message}`);
+      }
+    }
+    if (noTrash.length) {
+      const perm = t('Delete Permanently');
+      const which = noTrash.length === 1 ? t('"{0}"', path.basename(noTrash[0])) : t('{0} items', noTrash.length);
+      const r = await vscode.window.showWarningMessage(t('{0} could not be moved to the trash. Delete permanently?', which),
+        { modal: true, detail: noTrash.slice(0, 10).map(shown).join('\n') + '\n\n' + t('This cannot be undone.') }, perm);
+      for (const p of noTrash) {
+        if (r !== perm) break;
+        try { await del(p, false); done++; } catch (e) { failed.push(`${shown(p)}: ${e.message}`); }
+      }
+    }
+    // Clips that pointed at what is gone are taken off the list.
+    for (const s of tree.stores) {
+      let d;
+      try { d = s.read(); } catch { continue; }
+      const gone = d.clips.map((c) => c.path).filter((c) => isDir(s.toAbs(c)) === null && paths.some((p) => inside(s.toAbs(c), p)));
+      if (gone.length) s.remove(gone);
+    }
+    // Thumbnail grids of deleted folders.
+    for (const [folder, gp] of [...gallery.panels]) if (!fs.existsSync(folder)) gp.panel.dispose();
+    tree.refresh();
+    if (done) vscode.window.setStatusBarMessage(`$(trash) ${t('Deleted {0} item(s)', done)}`, 4000);
+    if (failed.length) vscode.window.showErrorMessage(t('Clips: {0} item(s) could not be deleted. {1}', failed.length, failed[0]));
+  });
   reg('terminal', (n) => vscode.window.createTerminal({ name: n.name || path.basename(n.abs), cwd: n.dir ? n.abs : path.dirname(n.abs) }).show());
   reg('copyPath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.abs).join('\n')));
   reg('copyRelativePath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.store.toStored(x.abs)).join('\n')));

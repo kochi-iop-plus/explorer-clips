@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Delete... in the right-click menu of Clips items, and the Delete key (Cmd+Backspace on macOS): deletes the files themselves after a confirmation, for one item or a selection. Locally they go to the trash; on a remote machine, which has no trash, they are deleted permanently and the confirmation says so. Clips that pointed at what was deleted are taken off the list. Opened workspace folders cannot be deleted.
+
 ## 0.7.0
 
 - Upload by drag and drop: in a remote window (SSH, WSL, containers), drop files from your computer onto a folder in Clips to copy them there. Dropped on a file, they go next to it. A name that already exists asks whether to overwrite, keep both or skip. Folders cannot be uploaded this way.

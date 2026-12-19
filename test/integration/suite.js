@@ -208,6 +208,105 @@ exports.run = async () => {
     assert.deepEqual(fs.readdirSync(dest).filter((f) => f.startsWith('.clips-upload-')), []);
   }
 
+  // Delete: removes the files themselves after a confirmation, and the clips that pointed at them.
+  {
+    const asks = [];
+    let answer;
+    const origWarn = vscode.window.showWarningMessage;
+    vscode.window.showWarningMessage = (m, o, ...b) => { asks.push({ m, o, b }); return Promise.resolve(answer ? b.find((x) => x === answer) : undefined); };
+    const origErr = vscode.window.showErrorMessage;
+    const errs = [];
+    vscode.window.showErrorMessage = (m) => { errs.push(m); return Promise.resolve(); };
+    tree.isRemote = () => true; // no trash: permanent delete
+    const tmpDir = path.join(app, 'docs', 'deltest');
+    try {
+      fs.mkdirSync(path.join(tmpDir, 'inner'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'inner', 'x.txt'), 'x');
+      fs.writeFileSync(path.join(tmpDir, 'keep.txt'), 'k');
+      fs.writeFileSync(path.join(tmpDir, 'gone.txt'), 'g');
+      await run('add', vscode.Uri.file(path.join(tmpDir, 'inner')));
+      assert(saved(app).includes('docs/deltest/inner'));
+      const docsNode = await root('docs');
+      const dt = (await tree.getChildren(docsNode)).find((x) => path.basename(x.abs) === 'deltest');
+      const kids = await tree.getChildren(dt);
+      const byName = (nm) => kids.find((x) => path.basename(x.abs) === nm);
+
+      // Cancel keeps everything.
+      answer = undefined;
+      await run('delete', byName('gone.txt'));
+      assert(fs.existsSync(path.join(tmpDir, 'gone.txt')));
+      assert.match(asks[0].m, /Permanently delete "gone\.txt"/);
+      assert.match(asks[0].o.detail, /cannot be undone/);
+
+      // Two selected items, one inside the other's folder: the folder covers it; the clip inside goes too.
+      answer = 'Delete';
+      const innerX = (await tree.getChildren(byName('inner')))[0];
+      await run('delete', byName('inner'), [byName('inner'), innerX, byName('gone.txt')]);
+      assert.match(asks[1].m, /2 items/);
+      assert(!fs.existsSync(path.join(tmpDir, 'inner')) && !fs.existsSync(path.join(tmpDir, 'gone.txt')));
+      assert(fs.existsSync(path.join(tmpDir, 'keep.txt')));
+      assert(!saved(app).includes('docs/deltest/inner'), 'the clip of a deleted folder must be removed');
+      assert.deepEqual(errs, []);
+
+      // Unsaved changes are mentioned.
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(tmpDir, 'keep.txt')));
+      const ed = await vscode.window.showTextDocument(doc);
+      await ed.edit((e) => e.insert(new vscode.Position(0, 0), 'dirty'));
+      answer = undefined;
+      await run('delete', byName('keep.txt'));
+      assert.match(asks[asks.length - 1].o.detail, /unsaved changes, which will be discarded/);
+      assert.match(asks[asks.length - 1].o.detail, /docs\/deltest\/keep\.txt/, 'the path is shown, not just the name');
+      assert(vscode.workspace.textDocuments.find((x) => x.uri.fsPath === doc.uri.fsPath).isDirty, 'cancel keeps the changes');
+      await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+
+      // Locally: to the trash, or (where there is none) permanently after a second question.
+      tree.isRemote = () => false;
+      const trashAsks = asks.length;
+      vscode.window.showWarningMessage = (m, o, ...b) => { asks.push({ m, o, b }); return Promise.resolve(b[0]); };
+      await run('delete', byName('keep.txt'));
+      vscode.window.showWarningMessage = (m, o, ...b) => { asks.push({ m, o, b }); return Promise.resolve(answer ? b.find((x) => x === answer) : undefined); };
+      assert.match(asks[trashAsks].m, /Move "keep\.txt" to the trash/);
+      assert(!fs.existsSync(path.join(tmpDir, 'keep.txt')), 'moved to the trash or deleted permanently');
+      console.log('delete-local:', asks.slice(trashAsks).map((x) => x.m).join(' | '));
+      tree.isRemote = () => true;
+
+      // A dirty file that is deleted is reverted and closed, so a later save cannot bring it back.
+      fs.writeFileSync(path.join(tmpDir, 'dirty.txt'), 'd');
+      const doc2 = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(tmpDir, 'dirty.txt')));
+      const ed2 = await vscode.window.showTextDocument(doc2);
+      await ed2.edit((e) => e.insert(new vscode.Position(0, 0), 'unsaved'));
+      answer = 'Delete';
+      await run('delete', (await tree.getChildren(dt)).find((x) => path.basename(x.abs) === 'dirty.txt'));
+      await sleep(300);
+      assert(!fs.existsSync(path.join(tmpDir, 'dirty.txt')));
+      assert(!vscode.workspace.textDocuments.some((x) => x.uri.fsPath === doc2.uri.fsPath && x.isDirty), 'the unsaved changes must be discarded');
+      answer = undefined;
+
+      // Through a symbolic link: the opened folder is still protected.
+      const link = path.join(path.dirname(app), 'link-to-app');
+      fs.symlinkSync(app, link);
+      try {
+        const before2 = asks.length;
+        await run('delete', { abs: link, store: docsNode.store, clip: link, dir: true });
+        assert.equal(asks.length, before2, 'no confirmation for a link to the workspace folder');
+        assert.match(errs[errs.length - 1] || '', /opened folder/);
+        assert(fs.existsSync(app));
+      } finally { fs.unlinkSync(link); }
+
+      // A workspace folder cannot be deleted.
+      const before = asks.length;
+      await run('delete', { abs: app, store: docsNode.store, clip: '.', dir: true });
+      assert.equal(asks.length, before, 'no confirmation for a workspace folder');
+      assert.match(errs[errs.length - 1] || '', /opened folder/);
+      assert(fs.existsSync(app));
+    } finally {
+      vscode.window.showWarningMessage = origWarn;
+      vscode.window.showErrorMessage = origErr;
+      tree.isRemote = () => !!vscode.env.remoteName;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
   // Sorting: the list and folder contents follow explorerClips.sort; current stays on top.
   {
     const cfg = () => vscode.workspace.getConfiguration('explorerClips');

@@ -13,6 +13,7 @@ Working in a repository with a hundred folders, but only using three of them thi
 - **Drag and drop.** Drag items in from the Explorer, and drag to reorder.
 - **Sorting.** The sort button at the top of Clips switches between clip order (as added or dragged), name (A to Z, Z to A) and date modified (oldest or newest first). It applies to the list and to the folders opened in it; the current item stays on top and folders come before files. Dragging reorders only in clip order.
 - **Right-click menu.** Reveal in the Explorer tree, open in a terminal, download (when connected to a remote machine), copy the path, change the display name.
+- **Delete.** **Delete...** in the right-click menu (or the Delete key) deletes the files themselves, after a confirmation that says so; **Remove from Clips** only takes an item off the list. Locally the files go to the trash; on a remote machine they are deleted permanently.
 - **Upload by drag and drop.** When connected to a remote machine, drop files from your computer onto a folder in Clips to copy them there (onto a file: next to it). An existing name asks whether to overwrite, keep both or skip. Folders are not uploaded this way; use the Explorer tree for them. Each file is read into memory whole (the VS Code API offers no stream), so very large files are better copied another way. Downloading by dragging out is not possible from an extension's view, so use **Download...** in the right-click menu.
 - **New files and folders.** Right-click an item in Clips and choose **New File...** or **New Folder...**: it is created inside a folder, or next to a file. `a/b/c.txt` also creates the folders `a` and `b`, and a name ending in `/` makes a folder. Existing names are refused, so nothing is overwritten.
 - **Thumbnail grid.** Right-click a folder (in Clips or the Explorer) and choose **Show Thumbnails**. Click a picture to open it beside the grid in VS Code's usual image preview; Ctrl/Cmd+click keeps it open in its own tab. Then Left/Right show the previous or next image, from the grid or from the image itself. Thumbnails are made on the machine the folder is on, so over Remote-SSH only small images cross the network.
@@ -27,7 +28,7 @@ Working in a repository with a hundred folders, but only using three of them thi
 
 - Clips are saved in `.vscode/clips.json`. Commit it to share them with your team, or add it to `.gitignore` to keep them to yourself.
 - In a multi-root workspace each folder has its own `clips.json`, and reordering works within one folder.
-- To rename or delete files, use **Reveal in Explorer Tree** and work there.
+- To rename files, use **Reveal in Explorer Tree** and work there.
 - `files.exclude` is respected for patterns based on a name, such as `**/.git` or `**/*.pyc`. Patterns with folders or braces, and `.gitignore`, are not applied.
 - Thumbnail grid: PNG and JPEG are shrunk to 512 px and cached (up to about 200 MB, in the extension's storage on the machine the folder is on). Small files, and GIF, WebP, BMP, SVG, ICO and AVIF, are shown as they are. Images over 40 megapixels are not decoded and show an icon; click to open them. Up to 2000 images are listed.
 - The extension collects no data and makes no network requests.
@@ -42,12 +43,13 @@ Working in a repository with a hundred folders, but only using three of them thi
 - 欄の中でフォルダを展開し、ファイルを直接開けます。
 - 欄の上の並べ替えボタンで、クリップの順（追加した順・ドラッグで並べた順）、名前（A→Z、Z→A）、更新日時（古い順、新しい順）を切り替えられます。クリップ欄の一覧と、その中で開いたフォルダの両方に効きます。作業中の項目は常に先頭、フォルダはファイルより先です。ドラッグで並べ替えられるのは「クリップの順」のときだけです。
 - SSH などで別のマシンにつないでいるときは、右クリックからダウンロードできます。
+- 右クリックの「削除...」（または Delete キー、Mac は Cmd+Backspace）は、確認のあとファイルそのものを消します。「クリップから外す」は一覧から外すだけで、ファイルは消しません。手元のフォルダではごみ箱へ移し、SSH などでつないでいるときはサーバーにごみ箱が無いので完全に消します（確認に「元に戻せません」と出ます）。消したもののクリップは一覧から外します。
 - SSH などでつないでいるときは、手元の PC のファイルをクリップ欄のフォルダの上へドラッグすると、そのフォルダへアップロードします（ファイルの上に落とすとその隣へ）。同じ名前があれば、上書き・両方残す・スキップを尋ねます。フォルダはここからはアップロードできないので、エクスプローラーのツリーへ落としてください。ファイルはいったん丸ごとメモリに読んでから書くので（VS Code の API の作り）、とても大きなファイルは別の方法で送ってください。上書きしても元の権限とシンボリックリンクは保たれます。拡張の欄から外へドラッグしてダウンロードすることは VS Code の仕組み上できないので、右クリックの「ダウンロード...」を使ってください。
 - クリップ欄の項目を右クリックして「新しいファイル...」「新しいフォルダー...」を選ぶと、フォルダならその中に、ファイルならその隣に作ります。`a/b/c.txt` のように書くと途中のフォルダーも作り、`notes/` のように / で終えるとフォルダーを作ります。既にある名前は受け付けないので、上書きはしません。
 - フォルダを右クリックして「サムネイル一覧」を選ぶと、画像をグリッドで並べます（クリップ欄とエクスプローラーのどちらからでも）。画像をクリックすると、グリッドの右隣に VS Code のふつうの画像表示で開きます。Ctrl（Mac は Cmd）を押しながらクリックすると、タブとして残ります。開いたあとは ← → で前後の画像に替わります（グリッドでも画像の表示でも）。
 - サムネイルはフォルダがあるマシンの上で作るので、SSH でつないでいても、手元へ送るのは小さな画像だけです。PNG と JPEG は長辺 512px に縮めて保存します（約 200 MB まで）。小さなファイルと GIF・WebP・BMP・SVG・ICO・AVIF は元の画像をそのまま表示します。4000 万画素を超える画像は読み込まずにアイコンを出します（クリックすれば開けます）。並べるのは 2000 枚までです。
 - 内容は `.vscode/clips.json` に保存されます。チームで共有するならコミットし、自分だけで使うなら `.gitignore` に加えてください。
-- ファイルの改名・削除は、「ツリーで表示」で移ってから行います。
+- ファイルの改名は、「ツリーで表示」で移ってから行います。
 - データの収集や外部との通信は行いません。
 
 ## License
