@@ -18,5 +18,22 @@
   "remove": "Remove from Clips",
   "refresh": "Refresh",
   "editFile": "Edit clips.json",
-  "thumbnails": "Show Thumbnails"
+  "thumbnails": "Show Thumbnails",
+  "previousImage": "Previous Image (Thumbnails)",
+  "nextImage": "Next Image (Thumbnails)",
+  "newFile": "New File...",
+  "newFolder": "New Folder...",
+  "sort": "Sort...",
+  "sort.clip": "The order of the clips (as added or dragged)",
+  "sort.nameAsc": "Name, A to Z",
+  "sort.nameDesc": "Name, Z to A",
+  "sort.dateAsc": "Date modified, oldest first",
+  "sort.dateDesc": "Date modified, newest first",
+  "config.sort": "How Clips and the folders in it are sorted. The current item always stays on top, and folders come before files. Inside folders, `clip` sorts by name.",
+  "delete": "Delete...",
+  "renameFile": "Rename...",
+  "copyItems": "Copy",
+  "cutItems": "Cut",
+  "paste": "Paste",
+  "config.confirmDragAndDrop": "Ask before moving files and folders dragged within Clips."
 }

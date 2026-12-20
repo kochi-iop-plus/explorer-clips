@@ -2,7 +2,7 @@
   "name": "explorer-clips",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.4.0",
+  "version": "0.11.1",
   "publisher": "kochi-iop-plus",
   "license": "MIT",
   "repository": {
@@ -28,7 +28,7 @@
     "virtualWorkspaces": false
   },
   "scripts": {
-    "test": "node --test test/store.test.js test/thumbs.test.js",
+    "test": "node --test test/store.test.js test/thumbs.test.js test/create.test.js test/sort.test.js test/upload.test.js test/paths.test.js",
     "test:integration": "node test/integration/run.js",
     "package": "npx --yes @vscode/vsce package"
   },
@@ -59,6 +59,18 @@
         "icon": "$(star-full)"
       },
       {
+        "command": "explorerClips.newFile",
+        "title": "%newFile%",
+        "category": "%category%",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "explorerClips.newFolder",
+        "title": "%newFolder%",
+        "category": "%category%",
+        "icon": "$(new-folder)"
+      },
+      {
         "command": "explorerClips.reveal",
         "title": "%reveal%",
         "category": "%category%",
@@ -75,6 +87,16 @@
         "title": "%thumbnails%",
         "category": "%category%",
         "icon": "$(file-media)"
+      },
+      {
+        "command": "explorerClips.previousImage",
+        "title": "%previousImage%",
+        "category": "%category%"
+      },
+      {
+        "command": "explorerClips.nextImage",
+        "title": "%nextImage%",
+        "category": "%category%"
       },
       {
         "command": "explorerClips.download",
@@ -103,6 +125,42 @@
         "icon": "$(close)"
       },
       {
+        "command": "explorerClips.sort",
+        "title": "%sort%",
+        "category": "%category%",
+        "icon": "$(sort-precedence)"
+      },
+      {
+        "command": "explorerClips.copyItems",
+        "title": "%copyItems%",
+        "category": "%category%",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "explorerClips.cutItems",
+        "title": "%cutItems%",
+        "category": "%category%",
+        "icon": "$(scissors)"
+      },
+      {
+        "command": "explorerClips.paste",
+        "title": "%paste%",
+        "category": "%category%",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "explorerClips.renameFile",
+        "title": "%renameFile%",
+        "category": "%category%",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "explorerClips.delete",
+        "title": "%delete%",
+        "category": "%category%",
+        "icon": "$(trash)"
+      },
+      {
         "command": "explorerClips.refresh",
         "title": "%refresh%",
         "category": "%category%",
@@ -115,6 +173,35 @@
         "icon": "$(json)"
       }
     ],
+    "configuration": {
+      "title": "%view%",
+      "properties": {
+        "explorerClips.sort": {
+          "type": "string",
+          "default": "clip",
+          "enum": [
+            "clip",
+            "nameAsc",
+            "nameDesc",
+            "dateAsc",
+            "dateDesc"
+          ],
+          "enumDescriptions": [
+            "%sort.clip%",
+            "%sort.nameAsc%",
+            "%sort.nameDesc%",
+            "%sort.dateAsc%",
+            "%sort.dateDesc%"
+          ],
+          "markdownDescription": "%config.sort%"
+        },
+        "explorerClips.confirmDragAndDrop": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.confirmDragAndDrop%"
+        }
+      }
+    },
     "views": {
       "explorer": [
         {
@@ -164,9 +251,14 @@
           "group": "navigation@1"
         },
         {
-          "command": "explorerClips.refresh",
+          "command": "explorerClips.sort",
           "when": "view == explorerClips",
           "group": "navigation@2"
+        },
+        {
+          "command": "explorerClips.refresh",
+          "when": "view == explorerClips",
+          "group": "navigation@3"
         },
         {
           "command": "explorerClips.editFile",
@@ -204,6 +296,16 @@
           "command": "explorerClips.add",
           "when": "view == explorerClips && viewItem =~ /^child/",
           "group": "1_clip@2"
+        },
+        {
+          "command": "explorerClips.newFile",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "0_new@1"
+        },
+        {
+          "command": "explorerClips.newFolder",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "0_new@2"
         },
         {
           "command": "explorerClips.thumbnails",
@@ -244,9 +346,42 @@
           "command": "explorerClips.remove",
           "when": "view == explorerClips && viewItem =~ /^clip/",
           "group": "4_edit@2"
+        },
+        {
+          "command": "explorerClips.cutItems",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "4_clipboard@1"
+        },
+        {
+          "command": "explorerClips.copyItems",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "4_clipboard@2"
+        },
+        {
+          "command": "explorerClips.paste",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/ && explorerClips.canPaste",
+          "group": "4_clipboard@3"
+        },
+        {
+          "command": "explorerClips.renameFile",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "5_delete@0"
+        },
+        {
+          "command": "explorerClips.delete",
+          "when": "view == explorerClips && viewItem =~ /:(dir|file)/",
+          "group": "5_delete@1"
         }
       ],
       "commandPalette": [
+        {
+          "command": "explorerClips.newFile",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.newFolder",
+          "when": "false"
+        },
         {
           "command": "explorerClips.setCurrent",
           "when": "false"
@@ -282,9 +417,78 @@
         {
           "command": "explorerClips.download",
           "when": "false"
+        },
+        {
+          "command": "explorerClips.previousImage",
+          "when": "explorerClips.galleryImage"
+        },
+        {
+          "command": "explorerClips.nextImage",
+          "when": "explorerClips.galleryImage"
+        },
+        {
+          "command": "explorerClips.delete",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.renameFile",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.copyItems",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.cutItems",
+          "when": "false"
+        },
+        {
+          "command": "explorerClips.paste",
+          "when": "false"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "explorerClips.previousImage",
+        "key": "left",
+        "when": "editorAreaFocus && !textInputFocus && activeCustomEditorId == 'imagePreview.previewEditor' && explorerClips.galleryImage"
+      },
+      {
+        "command": "explorerClips.nextImage",
+        "key": "right",
+        "when": "editorAreaFocus && !textInputFocus && activeCustomEditorId == 'imagePreview.previewEditor' && explorerClips.galleryImage"
+      },
+      {
+        "command": "explorerClips.delete",
+        "key": "delete",
+        "mac": "cmd+backspace",
+        "when": "focusedView == explorerClips && !inputFocus"
+      },
+      {
+        "command": "explorerClips.renameFile",
+        "key": "f2",
+        "when": "focusedView == explorerClips && !inputFocus"
+      },
+      {
+        "command": "explorerClips.copyItems",
+        "key": "ctrl+c",
+        "mac": "cmd+c",
+        "when": "focusedView == explorerClips && !inputFocus"
+      },
+      {
+        "command": "explorerClips.cutItems",
+        "key": "ctrl+x",
+        "mac": "cmd+x",
+        "when": "focusedView == explorerClips && !inputFocus"
+      },
+      {
+        "command": "explorerClips.paste",
+        "key": "ctrl+v",
+        "mac": "cmd+v",
+        "when": "focusedView == explorerClips && !inputFocus && explorerClips.canPaste"
+      }
+    ]
   },
   "icon": "media/icon.png",
   "keywords": [

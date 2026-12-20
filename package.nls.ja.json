@@ -18,5 +18,22 @@
   "remove": "クリップから外す",
   "refresh": "再読み込み",
   "editFile": "clips.json を編集",
-  "thumbnails": "サムネイル一覧"
+  "thumbnails": "サムネイル一覧",
+  "previousImage": "前の画像（サムネイル一覧）",
+  "nextImage": "次の画像（サムネイル一覧）",
+  "newFile": "新しいファイル...",
+  "newFolder": "新しいフォルダー...",
+  "sort": "並べ替え...",
+  "sort.clip": "クリップの順（追加した順、ドラッグで並べた順）",
+  "sort.nameAsc": "名前（A→Z）",
+  "sort.nameDesc": "名前（Z→A）",
+  "sort.dateAsc": "更新日時（古い順）",
+  "sort.dateDesc": "更新日時（新しい順）",
+  "config.sort": "クリップ欄と、その中のフォルダの並べ方。作業中の項目は常に先頭、フォルダはファイルより先に置きます。フォルダの中では `clip` は名前順です。",
+  "delete": "削除...",
+  "renameFile": "名前の変更...",
+  "copyItems": "コピー",
+  "cutItems": "切り取り",
+  "paste": "貼り付け",
+  "config.confirmDragAndDrop": "クリップ欄の中でドラッグしてファイルやフォルダを移動する前に確認します。"
 }

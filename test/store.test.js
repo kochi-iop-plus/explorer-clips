@@ -73,3 +73,27 @@ test('every message and title is translated', () => {
   assert.deepEqual(Object.keys(en), Object.keys(load('package.nls.ja.json')));
   for (const [, k] of JSON.stringify(load('package.json')).matchAll(/"%([^%"]+)%"/g)) assert.ok(en[k], k);
 });
+
+test('repath moves clips, names and the current mark, dropping duplicates', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clips-repath-'));
+  const s = new Store(root);
+  s.add([path.join(root, 'old'), path.join(root, 'old', 'sub'), path.join(root, 'new'), path.join(root, 'other')]);
+  s.rename('old/sub', 'Sub');
+  s.setCurrent('old/sub');
+  s.repath([['old', 'renamed'], ['old/sub', 'renamed/sub']]);
+  const d = s.read();
+  assert.deepEqual(d.clips.map((c) => c.path), ['renamed/sub', 'renamed', 'new', 'other']);
+  assert.equal(d.clips[0].name, 'Sub');
+  assert.equal(d.current, 'renamed/sub');
+  s.repath([['other', 'new']]);
+  assert.deepEqual(s.read().clips.map((c) => c.path), ['renamed/sub', 'renamed', 'new']);
+});
+
+test('repath: the renamed clip replaces a stale clip of the new path, keeping its name', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clips-repath2-'));
+  const s = new Store(root);
+  s.add([path.join(root, 'b.md'), path.join(root, 'a.md')]);
+  s.rename('a.md', 'Minutes');
+  s.repath([['a.md', 'b.md']]);
+  assert.deepEqual(s.read().clips, [{ path: 'b.md', name: 'Minutes' }]);
+});
