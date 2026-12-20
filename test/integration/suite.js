@@ -689,11 +689,17 @@ const suite = async () => {
     const appRoots = async () => (await tree.getChildren()).filter((x) => x.store.root === app).map((x) => x.clip);
     const srcNode = await root('src');
     fs.rmSync(path.join(app, 'src', 'new.js'), { force: true, maxRetries: 10, retryDelay: 100 }); // left by the watcher test
-    const t0 = Date.now() / 1000;
-    fs.utimesSync(path.join(app, 'src', 'file10.js'), t0 - 300, t0 - 300);
-    fs.utimesSync(path.join(app, 'src', 'file2.js'), t0 - 100, t0 - 100);
-    fs.utimesSync(path.join(app, 'docs'), t0 - 200, t0 - 200);
-    fs.utimesSync(path.join(app, 'README.md'), t0 - 50, t0 - 50);
+    // On Windows a folder emptied earlier can finish its delete later (a watcher held it), which
+    // bumps the parent's mtime after it was set; so set the times until they stay put.
+    const t0 = Math.floor(Date.now() / 1000);
+    const stamps = [[['src', 'file10.js'], 300], [['src', 'file2.js'], 100], [['docs'], 200], [['README.md'], 50]];
+    const off = () => stamps.filter(([p, ago]) => Math.abs(fs.statSync(path.join(app, ...p)).mtimeMs / 1000 - (t0 - ago)) > 1);
+    for (let i = 0; ; i++) {
+      for (const [p, ago] of stamps) fs.utimesSync(path.join(app, ...p), t0 - ago, t0 - ago);
+      await sleep(500);
+      if (!off().length) break;
+      assert(i < 10, `mtimes did not stay set: ${JSON.stringify(off().map(([p, ago]) => [p.join('/'), fs.statSync(path.join(app, ...p)).mtimeMs / 1000 - t0, -ago]))}`);
+    }
     const before = await appRoots();
     assert.equal(before[0], 'src'); // current
 
