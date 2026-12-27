@@ -693,6 +693,8 @@ const suite = async () => {
     // bumps the parent's mtime after it was set; so set the times until they stay put.
     const t0 = Math.floor(Date.now() / 1000);
     const stamps = [[['src', 'file10.js'], 300], [['src', 'file2.js'], 100], [['docs'], 200], [['README.md'], 50]];
+    // Files left in docs by the tests above would make it the newest folder.
+    for (const f of fs.readdirSync(path.join(app, 'docs'), { recursive: true })) fs.utimesSync(path.join(app, 'docs', f), t0 - 400, t0 - 400);
     const off = () => stamps.filter(([p, ago]) => Math.abs(fs.statSync(path.join(app, ...p)).mtimeMs / 1000 - (t0 - ago)) > 1);
     for (let i = 0; ; i++) {
       for (const [p, ago] of stamps) fs.utimesSync(path.join(app, ...p), t0 - ago, t0 - ago);
@@ -714,6 +716,54 @@ const suite = async () => {
     assert.deepEqual(await appRoots(), ['src', 'docs', 'README.md']);
     await set('dateDesc');
     assert.deepEqual(await names(srcNode), ['api', 'file2.js', 'file10.js']);
+
+    // A folder goes by the newest file inside it, unless turned off. Reading the order repeatedly
+    // is what the view does after each redraw.
+    {
+      const until = async (want, why) => {
+        for (let i = 0; ; i++) {
+          const got = await appRoots();
+          if (JSON.stringify(got) === JSON.stringify(want)) return;
+          assert(i < 50, `${why}: ${JSON.stringify(got)} ${JSON.stringify([...tree.newest.entries.values()].map((e) => [e.abs, e.value && e.value / 1000 - t0, e.own / 1000 - t0, e.pending, e.cost]))} ${JSON.stringify(fs.readdirSync(path.join(app, 'docs'), { recursive: true }).map((f) => [f, fs.statSync(path.join(app, 'docs', f)).mtimeMs / 1000 - t0]))}`);
+          await sleep(100);
+        }
+      };
+      const deep = path.join(app, 'docs', 'zz', 'node_modules');
+      fs.mkdirSync(deep, { recursive: true });
+      const put = (p, ago) => { fs.writeFileSync(p, 'x'); fs.utimesSync(p, t0 - ago, t0 - ago); };
+      put(path.join(deep, 'skipped.js'), 0);
+      put(path.join(app, 'docs', 'zz', 'deep.txt'), 400);
+      await run('refresh');
+      await until(['src', 'README.md', 'docs'], 'old file inside');
+      put(path.join(app, 'docs', 'zz', 'deep.txt'), 10);
+      let redrawn = 0;
+      const sub = tree.onDidChangeTreeData(() => { redrawn++; });
+      await run('refresh');
+      await appRoots();
+      for (let i = 0; i < 50 && redrawn < 2; i++) await sleep(100);
+      sub.dispose();
+      assert(redrawn >= 2, 'the view is redrawn when the date is known');
+      await until(['src', 'docs', 'README.md'], 'new file deep inside');
+      fs.utimesSync(path.join(app, 'docs'), t0 - 200, t0 - 200);
+      await cfg().update('sortFoldersByNewestFile', false, vscode.ConfigurationTarget.Global);
+      await until(['src', 'README.md', 'docs'], 'turned off');
+      await cfg().update('sortFoldersByNewestFile', undefined, vscode.ConfigurationTarget.Global);
+      await until(['src', 'docs', 'README.md'], 'turned on again');
+      // Saving in the editor counts at once.
+      put(path.join(app, 'docs', 'zz', 'deep.txt'), 400);
+      await run('refresh');
+      await until(['src', 'README.md', 'docs'], 'old again');
+      const doc = await vscode.workspace.openTextDocument(path.join(app, 'docs', 'zz', 'deep.txt'));
+      const we = new vscode.WorkspaceEdit();
+      we.insert(doc.uri, new vscode.Position(0, 0), 'y');
+      await vscode.workspace.applyEdit(we);
+      assert(await doc.save());
+      await until(['src', 'docs', 'README.md'], 'saved in the editor');
+      fs.rmSync(path.join(app, 'docs', 'zz'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      fs.utimesSync(path.join(app, 'docs'), t0 - 200, t0 - 200);
+      await run('refresh');
+      await until(['src', 'README.md', 'docs'], 'removed');
+    }
     assert.deepEqual(await appRoots(), ['src', 'README.md', 'docs']);
     const { view: v } = await ext.activate();
     assert.equal(v.description, 'Newest first');

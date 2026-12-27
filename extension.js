@@ -7,6 +7,7 @@ const { Gallery } = require('./gallery');
 const creator = require('./create');
 const sorter = require('./sort');
 const uploader = require('./upload');
+const { Newest, Scanner, isSkipped } = require('./newest');
 
 const { t } = vscode.l10n;
 const VIEW = 'explorerClips';
@@ -15,6 +16,7 @@ const URI_LIST = 'text/uri-list';
 
 const sortMode = () => sorter.mode(vscode.workspace.getConfiguration(VIEW).get('sort'));
 const mtimeOf = async (p) => { try { return (await fs.promises.stat(p)).mtimeMs; } catch { return undefined; } };
+const newestInside = () => vscode.workspace.getConfiguration(VIEW).get('sortFoldersByNewestFile') !== false;
 
 // Tree ids: the clip, then one encoded name per level, so names containing '::' or '/' never collide.
 // The machine's name comes first: VS Code matches dragged items across windows by id, and two
@@ -71,7 +73,25 @@ class ClipTree {
     this.isRemote = () => !!vscode.env.remoteName; // replaced by the integration test
     this.foreignDragMs = 50; // see handleDrop
     this.dragMimeTypes = [MIME, URI_LIST];
+    this.scanner = new Scanner();
+    this.newest = new Newest((abs, exclude) => this.scanner.run(abs, exclude), () => { if (sorter.byDate(sortMode())) this.refresh(); });
     this.loadFolders();
+  }
+
+  // For sorting by date: a file's own date, a folder's newest file. The latter is looked up in the
+  // background; until it is known the folder's own date is used, and the tree is redrawn after.
+  async dateOf(n) {
+    const own = await mtimeOf(n.abs);
+    if (!n.dir || own === undefined || !newestInside()) return own;
+    if (!n.root && isSkipped(path.basename(n.abs))) return own; // not worth looking through
+    return this.newest.get(n.abs, own, vscode.workspace.getConfiguration('files', vscode.Uri.file(n.abs)).get('exclude'));
+  }
+
+  // A file was written or created: count it without looking through its folders again. A folder
+  // must be looked at; one deleted and made again quickly is reported as changed.
+  async touched(uri) {
+    if (uri.scheme !== 'file' || !sorter.byDate(sortMode())) return;
+    try { const s = await fs.promises.stat(uri.fsPath); if (s.isFile()) this.newest.touch(uri.fsPath, s.mtimeMs); else if (s.isDirectory()) this.newest.added(uri.fsPath); } catch { /* gone again */ }
   }
 
   // One clips.json per workspace folder
@@ -88,6 +108,9 @@ class ClipTree {
   }
 
   refresh() { this.emitter.fire(undefined); }
+
+  // After files were changed from here: dates looked up before may be out of date.
+  filesChanged() { this.newest.recheck(); this.refresh(); }
 
   // The innermost workspace folder containing the path, otherwise the first folder
   storeFor(abs) {
@@ -127,7 +150,7 @@ class ClipTree {
     });
     const m = sortMode();
     if (m === 'clip') return sorter.sortRoots(m, all);
-    const dates = sorter.byDate(m) ? await Promise.all(all.map((n) => mtimeOf(n.abs))) : [];
+    const dates = sorter.byDate(m) ? await Promise.all(all.map((n) => this.dateOf(n))) : [];
     const keyed = all.map((n, i) => ({ n, label: n.name || path.basename(n.abs), mtime: dates[i], dir: n.dir, current: n.current }));
     return sorter.sortRoots(m, keyed).map((k) => k.n);
   }
@@ -140,7 +163,7 @@ class ClipTree {
     const entries = (await vscode.workspace.fs.readDirectory(uri)).filter(([n]) => !excluded(n));
     const nodes = entries.map(([n, type]) => ({ id: `${node.id}/${encodeURIComponent(n)}`, store: node.store, clip: node.clip, abs: path.join(node.abs, n), dir: (type & vscode.FileType.Directory) !== 0 }));
     const m = sortMode();
-    const dates = sorter.byDate(m) ? await Promise.all(nodes.map((n) => mtimeOf(n.abs))) : [];
+    const dates = sorter.byDate(m) ? await Promise.all(nodes.map((n) => this.dateOf(n))) : [];
     const keyed = nodes.map((n, i) => ({ n, label: path.basename(n.abs), mtime: dates[i], dir: n.dir }));
     return sorter.sortChildren(m, keyed).map((k) => k.n);
   }
@@ -195,9 +218,9 @@ class ClipTree {
       if (timer) return;
       timer = setTimeout(() => { timer = null; this.emitter.fire(sorter.byDate(sortMode()) ? undefined : node); }, 300);
     };
-    w.onDidCreate(fire);
-    w.onDidDelete(fire);
-    w.onDidChange(() => { if (sorter.byDate(sortMode())) fire(); });
+    w.onDidCreate((u) => { this.touched(u); fire(); });
+    w.onDidDelete((u) => { this.newest.removed(u.fsPath); fire(); });
+    w.onDidChange((u) => { if (sorter.byDate(sortMode())) { this.touched(u); fire(); } });
     this.watchers.set(node.id, { dispose() { clearTimeout(timer); w.dispose(); } });
   }
 
@@ -209,6 +232,8 @@ class ClipTree {
   dispose() {
     for (const w of [...this.watchers.values(), ...this.storeWatchers]) w.dispose();
     this.watchers.clear();
+    this.newest.dispose();
+    this.scanner.dispose();
     this.emitter.dispose();
   }
 
@@ -272,7 +297,7 @@ class ClipTree {
           if (paths.length) this.add(paths, target);
         }
       }
-      this.refresh();
+      this.filesChanged();
     });
   }
 }
@@ -360,9 +385,15 @@ function activate(context) {
   context.subscriptions.push(tree, view, vscode.workspace.onDidChangeWorkspaceFolders(() => tree.loadFolders()));
   const showSort = () => { view.description = sortLabels()[sortMode()][1] || undefined; };
   showSort();
-  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(() => { if (sorter.byDate(sortMode())) tree.refresh(); }));
+  const onSaved = async (d) => { if (sorter.byDate(sortMode())) { await tree.touched(d.uri); tree.refresh(); } };
+  context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(onSaved), vscode.workspace.onDidSaveNotebookDocument(onSaved));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
-    if (e.affectsConfiguration(`${VIEW}.sort`)) { showSort(); tree.refresh(); }
+    if (e.affectsConfiguration(`${VIEW}.sort`) || e.affectsConfiguration(`${VIEW}.sortFoldersByNewestFile`)) {
+      // Writes are not followed while the dates are not in use, so look again when they are.
+      if (sorter.byDate(sortMode()) && newestInside()) tree.newest.expire(); else tree.newest.cancel();
+      showSort();
+      tree.refresh();
+    }
   }));
 
   const reg = (name, fn) => context.subscriptions.push(vscode.commands.registerCommand(`${VIEW}.${name}`, (...a) => guard(() => fn(...a))));
@@ -457,7 +488,7 @@ function activate(context) {
     if (r.error) throw new Error(why(r));
     if (r.folder) kind = 'dir'; // "notes/" asks for a folder, as in the Explorer
     creator.create(r.abs, kind);
-    tree.refresh();
+    tree.filesChanged();
     if (kind === 'file') {
       await vscode.window.showTextDocument(vscode.Uri.file(r.abs), { preview: false });
       return;
@@ -535,7 +566,7 @@ function activate(context) {
     if (!await vscode.workspace.applyEdit(edit)) throw new Error(t('Could not rename {0}.', n.abs));
     follow();
     followHeld();
-    tree.refresh();
+    tree.filesChanged();
     const moved = n.root ? null : tree.nodeAt(n.store, n.clip, r.abs);
     if (moved) await view.reveal(moved, { select: true, focus: true }).then(undefined, () => {});
   });
@@ -654,7 +685,7 @@ function activate(context) {
       const rest = paths.filter((p) => !gone.has(p));
       holding(rest.length ? { paths: rest, cut: true } : null);
     }
-    tree.refresh();
+    tree.filesChanged();
     const parts = [cut ? t('Moved {0} item(s)', done) : t('Copied {0} item(s)', done)];
     if (skipped) parts.push(t('{0} skipped', skipped));
     vscode.window.setStatusBarMessage(`$(${cut ? 'scissors' : 'copy'}) ${parts.join(' · ')}`, 5000);
@@ -761,14 +792,14 @@ function activate(context) {
       if (gone.length) s.remove(gone);
     }
     for (const [folder, gp] of grids) if (!fs.existsSync(folder)) gp.panel.dispose();
-    tree.refresh();
+    tree.filesChanged();
     if (done) vscode.window.setStatusBarMessage(`$(trash) ${t('Deleted {0} item(s)', done)}`, 4000);
     if (failed.length) vscode.window.showErrorMessage(t('Clips: {0} item(s) could not be deleted. {1}', failed.length, failed[0]));
   });
   reg('terminal', (n) => vscode.window.createTerminal({ name: n.name || path.basename(n.abs), cwd: n.dir ? n.abs : path.dirname(n.abs) }).show());
   reg('copyPath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.abs).join('\n')));
   reg('copyRelativePath', (n, ns) => vscode.env.clipboard.writeText(targets(n, ns).map((x) => x.store.toStored(x.abs)).join('\n')));
-  reg('refresh', () => tree.refresh());
+  reg('refresh', () => { tree.newest.expire(); tree.refresh(); });
   reg('sort', async () => {
     const now = sortMode();
     const labels = sortLabels();

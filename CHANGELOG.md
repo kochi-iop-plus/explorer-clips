@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- Sorting by date places a folder by the newest file anywhere inside it, instead of the folder's own date, which does not change when a file is edited. `node_modules`, `.git`, Python environments and caches, and `files.exclude` do not count. It is looked up in the background; on slow disks where this takes over 3 seconds, the dates of the folders inside are used. Turn off `explorerClips.sortFoldersByNewestFile` for the previous behavior.
+
 ## 0.11.1
 
 - Windows: uploading over a read-only file works, and the file stays read-only

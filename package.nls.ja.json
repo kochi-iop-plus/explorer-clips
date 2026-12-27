@@ -30,6 +30,7 @@
   "sort.dateAsc": "更新日時（古い順）",
   "sort.dateDesc": "更新日時（新しい順）",
   "config.sort": "クリップ欄と、その中のフォルダの並べ方。作業中の項目は常に先頭、フォルダはファイルより先に置きます。フォルダの中では `clip` は名前順です。",
+  "config.sortFoldersByNewestFile": "更新日時で並べるとき、フォルダは中（奥まで）でいちばん新しいファイルの日付で並べます。`node_modules`、`.git`、Python の仮想環境やキャッシュ、`files.exclude` に当たる名前は数えません。オフにするとフォルダ自体の日付を使います（中のファイルを書き換えても変わりません）。",
   "delete": "削除...",
   "renameFile": "名前の変更...",
   "copyItems": "コピー",
