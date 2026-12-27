@@ -693,8 +693,6 @@ const suite = async () => {
     // bumps the parent's mtime after it was set; so set the times until they stay put.
     const t0 = Math.floor(Date.now() / 1000);
     const stamps = [[['src', 'file10.js'], 300], [['src', 'file2.js'], 100], [['docs'], 200], [['README.md'], 50]];
-    // Files left in docs by the tests above would make it the newest folder.
-    for (const f of fs.readdirSync(path.join(app, 'docs'), { recursive: true })) fs.utimesSync(path.join(app, 'docs', f), t0 - 400, t0 - 400);
     const off = () => stamps.filter(([p, ago]) => Math.abs(fs.statSync(path.join(app, ...p)).mtimeMs / 1000 - (t0 - ago)) > 1);
     for (let i = 0; ; i++) {
       for (const [p, ago] of stamps) fs.utimesSync(path.join(app, ...p), t0 - ago, t0 - ago);
@@ -724,7 +722,7 @@ const suite = async () => {
         for (let i = 0; ; i++) {
           const got = await appRoots();
           if (JSON.stringify(got) === JSON.stringify(want)) return;
-          assert(i < 50, `${why}: ${JSON.stringify(got)} ${JSON.stringify([...tree.newest.entries.values()].map((e) => [e.abs, e.value && e.value / 1000 - t0, e.own / 1000 - t0, e.pending, e.cost]))} ${JSON.stringify(fs.readdirSync(path.join(app, 'docs'), { recursive: true }).map((f) => [f, fs.statSync(path.join(app, 'docs', f)).mtimeMs / 1000 - t0]))}`);
+          assert(i < 50, `${why}: ${JSON.stringify(got)} ${JSON.stringify([...tree.newest.entries.values()].map((e) => [e.abs, e.value && e.value / 1000 - t0, e.own / 1000 - t0, e.pending, e.cost]))}`);
           await sleep(100);
         }
       };
