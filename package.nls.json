@@ -30,6 +30,7 @@
   "sort.dateAsc": "Date modified, oldest first",
   "sort.dateDesc": "Date modified, newest first",
   "config.sort": "How Clips and the folders in it are sorted. The current item always stays on top, and folders come before files. Inside folders, `clip` sorts by name.",
+  "config.sortFoldersByNewestFile": "When sorting by date modified, place a folder by the newest file anywhere inside it. `node_modules`, `.git`, Python environments and caches, and names in `files.exclude` do not count. When off, the folder's own date is used, which does not change when a file inside is edited.",
   "delete": "Delete...",
   "renameFile": "Rename...",
   "copyItems": "Copy",
