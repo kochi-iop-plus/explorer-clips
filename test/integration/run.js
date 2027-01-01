@@ -6,8 +6,8 @@ const path = require('path');
 
 (async () => {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ec-')));
-  for (const d of ['my-app/src/api', 'my-app/docs', 'library/lib']) fs.mkdirSync(path.join(base, d), { recursive: true });
-  for (const f of ['my-app/src/file2.js', 'my-app/src/file10.js', 'my-app/README.md', 'library/lib/index.js']) fs.writeFileSync(path.join(base, f), '');
+  for (const d of ['my-app/src/api', 'my-app/docs', 'my-app/auto/deep', 'library/lib']) fs.mkdirSync(path.join(base, d), { recursive: true });
+  for (const f of ['my-app/src/file2.js', 'my-app/src/file10.js', 'my-app/README.md', 'my-app/auto/deep/a.txt', 'library/lib/index.js']) fs.writeFileSync(path.join(base, f), '');
   // Images for the thumbnail grid
   const { PNG } = require('pngjs');
   const jpeg = require('jpeg-js');

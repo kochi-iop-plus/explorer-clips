@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+- Clips follows changes made by other programs without the refresh button. Sorted by date, a file written deep inside a closed folder now moves that folder within about a second. While Clips is on show it also looks now and then for changes VS Code does not report, such as in folders just made several levels at once or on network drives.
+- A folder collapsed and expanded again is brought up to date and watched again; before, it stayed as it was until the refresh button
+- Folder watchers are kept over redraws instead of being started anew each time
+
 ## 0.12.0
 
 - Sorting by date places a folder by the newest file anywhere inside it, instead of the folder's own date, which does not change when a file is edited. `node_modules`, `.git`, Python environments and caches, and `files.exclude` do not count. It is looked up in the background; on slow disks where this takes over 3 seconds, the dates of the folders inside are used. Turn off `explorerClips.sortFoldersByNewestFile` for the previous behavior.

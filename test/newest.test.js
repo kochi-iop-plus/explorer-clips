@@ -274,3 +274,47 @@ test('scan: the time limit holds inside one slow folder', (t) => {
   assert(got.partial && got.mtime !== null, 'falls back to folder dates');
   assert(Date.now() - t0 < 400);
 });
+
+test('Newest: poll finds unreported changes, not too often, and lets no folder wait for ever', async () => {
+  const ans = { [A]: { mtime: 50, partial: false }, [B]: { mtime: 10, partial: false } };
+  const f = fake(ans);
+  f.n.get(A, 1); f.n.get(B, 1); await settle();
+  const r0 = f.redraws;
+  f.now += 5000; f.n.poll([A, B]); await settle();
+  assert.equal(f.runs.length, 2, 'too early');
+  ans[B] = { mtime: 90, partial: false };
+  f.now += 10000; f.n.poll([A, B, B, path.resolve('/w/never-asked')]); await settle();
+  assert.deepEqual([f.runs.length, f.redraws - r0, f.n.peek(B)], [4, 1, 90]);
+  // Known to be out of date: does not wait for its turn.
+  f.now += 5000; f.n.removed(path.join(A, 'x')); f.n.poll([A, B]); await settle();
+  assert.deepEqual(f.runs.slice(4), [A]);
+  assert.deepEqual([f.n.counts(path.join(A, 'x', 'y')), f.n.counts(path.join(A, 'node_modules', 'y')), f.n.counts(path.resolve('/z'))], [true, false, false]);
+});
+
+test('Newest: polling many slow folders stays near 5% in total and reaches all of them', async () => {
+  const f = fake({});
+  let busy = 0;
+  f.n.run = async (abs) => { f.runs.push(abs); f.now += 2000; busy += 2000; return { mtime: 1, partial: false }; };
+  const dirs = Array.from({ length: 20 }, (_, i) => path.resolve('/w', String(i)));
+  dirs.forEach((d) => f.n.get(d, 1)); await settle();
+  f.runs.length = busy = 0;
+  const t0 = f.now;
+  for (let i = 0; i < 1000; i++) { f.now += 5000; f.n.removed(path.join(dirs[0], 'x')); f.n.poll(dirs); for (let j = 0; j < 4; j++) await new Promise(setImmediate); }
+  assert(busy / (f.now - t0) < 0.12, String(busy / (f.now - t0))); // 5% routine, 5% for the one that keeps changing
+  assert.equal(new Set(f.runs).size, 20);
+});
+
+test('Newest: a folder known to have changed does not wait for the rest after routine looks; others do', async () => {
+  const f = fake({});
+  f.n.run = async (abs) => { f.runs.push(abs); f.now += 2000; return { mtime: 1, partial: false }; };
+  const dirs = Array.from({ length: 10 }, (_, i) => path.resolve('/w', String(i)));
+  dirs.forEach((d) => f.n.get(d, 1)); await settle();
+  f.now += 200000; dirs.forEach((d) => f.n.get(d, 1)); await settle(); // routine: a long rest follows
+  f.now += 100000;
+  f.runs.length = 0;
+  f.n.poll(dirs); await settle();
+  assert.deepEqual(f.runs, []);
+  f.n.flood(path.join(dirs[3], 'x', 'y'), true);
+  f.n.poll(dirs); await settle();
+  assert.deepEqual(f.runs, [dirs[3]]);
+});

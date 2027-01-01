@@ -35,6 +35,140 @@ const suite = async () => {
   assert.deepEqual(saved(app), ['src', 'docs', 'README.md']);
   assert.deepEqual(saved(lib), ['lib']);
 
+  // EC_PART=auto runs only the part below, EC_PART=main all but it, so both can run at once.
+  // The view follows changes made by other programs by itself, without the refresh button.
+  // getChildren is only called by VS Code here, so this is what the user sees.
+  const autoRefresh = async () => {
+    const { view } = await ext.activate();
+    const cfg = vscode.workspace.getConfiguration('explorerClips');
+    const drawn = new Map(); // folder path ('' for the list) -> names as last given to VS Code
+    const orig = tree.getChildren;
+    tree.getChildren = async (n) => { const r = await orig.call(tree, n); drawn.set(n ? n.abs : '', r.map((x) => path.basename(x.abs))); return r; };
+    const until = async (f, why, ms = 8000) => {
+      for (const end = Date.now() + ms; !f(); await sleep(100)) assert(Date.now() < end, `${why}: ${JSON.stringify([...drawn])} visible=${view.visible}`);
+    };
+    const before = (a, b) => { const l = drawn.get('') || []; return l.includes(a) && l.indexOf(a) < l.indexOf(b); };
+    const src = path.join(app, 'src');
+    const put = (ago, ...p) => { const f = path.join(app, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, String(Math.random())); const s = Date.now() / 1000 - ago; fs.utimesSync(f, s, s); };
+    const failed = [];
+    const step = async (name, fn) => { try { await fn(); } catch (e) { failed.push(`${name}: ${e.message}`); } };
+    try {
+      await run('add', vscode.Uri.file(path.join(app, 'auto')), uris(path.join(app, 'auto')));
+      put(500, 'auto', 'deep', 'a.txt');
+      put(400, 'README.md');
+      await vscode.commands.executeCommand('explorerClips.focus');
+      await cfg.update('sort', 'dateDesc', vscode.ConfigurationTarget.Global);
+      await run('refresh');
+      await until(() => view.visible && before('README.md', 'auto'), 'start');
+      await sleep(1500);
+
+      await step('deep in a closed folder', async () => {
+        put(0, 'auto', 'deep', 'a.txt');
+        await until(() => before('auto', 'README.md'), 'written deep inside');
+      });
+      await step('folders made several levels at once', async () => {
+        put(-3, 'auto', 'x', 'y', 'z.txt');
+        await sleep(2000);
+        put(-5, 'README.md');
+        await until(() => before('README.md', 'auto'), 'the clipped file first');
+        put(-20, 'auto', 'x', 'y', 'z.txt');
+        await until(() => before('auto', 'README.md'), 'then the folder', 30000);
+        fs.rmSync(path.join(app, 'auto', 'x'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        await until(() => before('README.md', 'auto'), 'removed again', 30000);
+        put(400, 'README.md');
+        put(0, 'auto', 'deep', 'a.txt');
+        await run('refresh');
+        await until(() => before('auto', 'README.md'), 'as it was');
+      });
+      await step('a clipped file', async () => {
+        put(-5, 'README.md');
+        await until(() => before('README.md', 'auto'), 'clipped file written');
+      });
+
+      await step('a folder that goes by its own date', async () => {
+        const srcNode = (await orig.call(tree)).find((n) => n.abs === src);
+        const own = (...p) => { const s = Date.now() / 1000 - 1000; fs.utimesSync(path.join(src, ...p), s, s); };
+        fs.mkdirSync(path.join(src, 'node_modules')); own('node_modules');
+        put(500, 'src', 'api', 'a.txt');
+        await view.reveal(srcNode, { expand: true });
+        await run('refresh');
+        const first = (n) => (drawn.get(src) || [])[0] === n;
+        await until(() => first('api') && drawn.get(src).includes('node_modules'), 'old');
+        await sleep(1500);
+        fs.writeFileSync(path.join(src, 'node_modules', 'new'), '');
+        await until(() => first('node_modules'), 'written in', 15000);
+        fs.rmSync(path.join(src, 'node_modules'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        fs.rmSync(path.join(src, 'api', 'a.txt'), { force: true, maxRetries: 10, retryDelay: 100 });
+      });
+      await step('many files at once, and no redraw while the order stays', async () => {
+        put(100, 'README.md');
+        put(300, 'auto', 'deep', 'a.txt');
+        await run('refresh');
+        await until(() => before('README.md', 'auto'), 'start');
+        for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(app, 'auto', 'deep', `m${i}`), '');
+        await until(() => before('auto', 'README.md'), 'many files');
+        for (let i = 0; i < 1500; i++) fs.rmSync(path.join(app, 'auto', 'deep', `m${i}`), { force: true, maxRetries: 10, retryDelay: 100 });
+        await until(() => before('README.md', 'auto'), 'all removed', 15000);
+        // The first of the clips after the current one is written again and again.
+        put(-60, 'README.md');
+        await until(() => drawn.get('')[1] === 'README.md', 'newest');
+        await sleep(6000);
+        let n = 0;
+        const sub = tree.onDidChangeTreeData(() => { n++; });
+        for (let i = 0; i < 12; i++) { put(-61 - i, 'README.md'); await sleep(1000); }
+        sub.dispose();
+        assert(n <= 1, `${n} redraws`);
+      });
+
+      // By name nothing else redraws the tree, so only the folder's own watcher can.
+      await cfg.update('sort', 'nameAsc', vscode.ConfigurationTarget.Global);
+      await step('expanded again', async () => {
+        const node = (await orig.call(tree)).find((n) => n.abs === src);
+        await view.reveal(node, { select: true, focus: true, expand: true });
+        await until(() => drawn.has(src), 'expanded');
+        put(0, 'src', 'one.txt');
+        await until(() => drawn.get(src).includes('one.txt'), 'while expanded');
+        await sleep(1000);
+        await vscode.commands.executeCommand('list.collapse');
+        await sleep(500);
+        put(0, 'src', 'two.txt');
+        await sleep(1000);
+        await vscode.commands.executeCommand('list.expand');
+        await until(() => drawn.get(src).includes('two.txt'), 'changed while collapsed');
+        await sleep(500);
+        put(0, 'src', 'three.txt');
+        await until(() => drawn.get(src).includes('three.txt'), 'changed after expanding again');
+      });
+
+      // No events at all, as on some network drives: found by looking now and then.
+      await step('without events', async () => {
+        for (const w of [tree.anyFile, ...tree.watchers.values()]) if (w) w.dispose();
+        put(0, 'src', 'four.txt');
+        await until(() => drawn.get(src).includes('four.txt'), 'expanded folder', 15000);
+        await cfg.update('sort', 'dateDesc', vscode.ConfigurationTarget.Global);
+        put(300, 'auto', 'deep', 'a.txt');
+        put(200, 'README.md');
+        await run('refresh');
+        await until(() => before('README.md', 'auto'), 'start again');
+        await sleep(1500);
+        put(0, 'auto', 'deep', 'a.txt');
+        await until(() => before('auto', 'README.md'), 'closed folder', 40000);
+      });
+    } finally {
+      tree.getChildren = orig;
+      await cfg.update('sort', undefined, vscode.ConfigurationTarget.Global);
+    }
+    assert.deepEqual(failed, []);
+    for (const f of ['one', 'two', 'three', 'four']) fs.rmSync(path.join(src, `${f}.txt`), { force: true, maxRetries: 10, retryDelay: 100 });
+    await run('remove', await root('auto'));
+    fs.rmSync(path.join(app, 'auto'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
+
+  if (process.env.EC_PART === 'auto') {
+    await run('setCurrent', await root('src'));
+    return autoRefresh();
+  }
+
   // Only one current clip across folders, and it comes first.
   await run('setCurrent', await root('docs'));
   await run('setCurrent', await root('lib'));
@@ -807,6 +941,8 @@ const suite = async () => {
     assert.deepEqual(await appRoots(), saved(app));
     await cfg().update('sort', undefined, vscode.ConfigurationTarget.Global);
   }
+
+  if (process.env.EC_PART !== 'main') await autoRefresh();
 
   // Thumbnail grid: the webview asks for the tiles it shows; collect what the panel answers.
   const { gallery } = await ext.activate();

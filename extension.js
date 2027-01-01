@@ -7,7 +7,7 @@ const { Gallery } = require('./gallery');
 const creator = require('./create');
 const sorter = require('./sort');
 const uploader = require('./upload');
-const { Newest, Scanner, isSkipped } = require('./newest');
+const { Newest, Scanner, isSkipped, norm, POLL_MS } = require('./newest');
 
 const { t } = vscode.l10n;
 const VIEW = 'explorerClips';
@@ -16,6 +16,10 @@ const URI_LIST = 'text/uri-list';
 
 const sortMode = () => sorter.mode(vscode.workspace.getConfiguration(VIEW).get('sort'));
 const mtimeOf = async (p) => { try { return (await fs.promises.stat(p)).mtimeMs; } catch { return undefined; } };
+const CHECK_MS = 1000; // changes reported by VS Code are taken in together, at most this often
+const MANY = 500; // of these; for any more, look through the folders they are in
+// What a redraw depends on: what the path is and, where it matters, its date.
+const markOf = async (p, dated) => { try { const s = await fs.promises.stat(p); return `${s.isDirectory() ? 'dir' : 'file'}${dated ? s.mtimeMs : ''}`; } catch { return 'missing'; } };
 const newestInside = () => vscode.workspace.getConfiguration(VIEW).get('sortFoldersByNewestFile') !== false;
 
 // Tree ids: the clip, then one encoded name per level, so names containing '::' or '/' never collide.
@@ -69,21 +73,131 @@ class ClipTree {
     this.watchers = new Map();
     this.storeWatchers = [];
     this.stores = [];
+    this.lists = new Map(); // what is on show: '' or a folder's id -> its items in order, with their dates
+    this.marks = new Map(); // key -> { abs, dated, mark } as of the last redraw, see tick
+    this.collapsed = new Set(); // ids no longer watched because they were collapsed
+    this.changes = new Map(); // path -> true when deleted, not yet taken in
     this.dropMimeTypes = [MIME, URI_LIST, 'files'];
+    this.visible = () => true; // set in activate
     this.isRemote = () => !!vscode.env.remoteName; // replaced by the integration test
     this.foreignDragMs = 50; // see handleDrop
     this.dragMimeTypes = [MIME, URI_LIST];
     this.scanner = new Scanner();
     this.newest = new Newest((abs, exclude) => this.scanner.run(abs, exclude), () => { if (sorter.byDate(sortMode())) this.refresh(); });
+    // A plain string pattern only listens to what VS Code already watches in the workspace folders;
+    // it adds no watching of its own, however large they are.
+    this.anyFile = vscode.workspace.createFileSystemWatcher('**/*');
+    this.anyFile.onDidCreate((u) => this.noted(u, false));
+    this.anyFile.onDidChange((u) => this.noted(u, false));
+    this.anyFile.onDidDelete((u) => this.noted(u, true));
     this.loadFolders();
   }
+
+  // Something changed anywhere in the workspace, perhaps deep inside a folder that is closed here.
+  noted(uri, gone) {
+    if (uri.scheme !== 'file' || !sorter.byDate(sortMode())) return;
+    const p = uri.fsPath;
+    if (this.changes.size >= MANY && !this.changes.has(p)) this.newest.flood(p, gone);
+    else if ((this.newest.counts(p) || this.lists.get('')?.some((k) => !k.n.dir && norm(k.n.abs) === norm(p)))) this.changes.set(p, gone);
+    if (this.changes.size) this.checkSoon();
+  }
+
+  checkSoon() {
+    if (!this.checkTimer) this.checkTimer = setTimeout(() => { this.checkTimer = null; this.check().catch((e) => console.error('Clips:', e)); }, CHECK_MS);
+  }
+
+  // Take the changes in, and redraw only if they change the order.
+  async check() {
+    const changes = [...this.changes];
+    this.changes.clear();
+    if (changes.length) {
+      const files = new Map();
+      for (const l of this.lists.values()) for (const k of l) if (!k.n.dir) files.set(norm(k.n.abs), [...(files.get(norm(k.n.abs)) || []), k]);
+      await Promise.all(changes.map(async ([p, gone]) => {
+        if (gone) { this.newest.removed(p); return; }
+        await this.touched(vscode.Uri.file(p));
+        const mine = files.get(norm(p));
+        if (mine) { const m = await mtimeOf(p); if (m !== undefined) for (const k of mine) k.mtime = m; }
+      }));
+    }
+    if (this.disposed) return;
+    if (this.reordered()) this.refresh();
+    if (changes.length) this.poll();
+  }
+
+  // Would the lists on show come out in another order now? Remembers the new order, so that a list
+  // which is no longer drawn cannot ask for a redraw again and again.
+  reordered() {
+    const m = sortMode();
+    if (!sorter.byDate(m)) return false;
+    let moved = false;
+    for (const [id, list] of this.lists) {
+      const now = list.map((k) => ({ ...k, mtime: this.lookedInto(k.n) ? this.newest.peek(k.n.abs) ?? k.mtime : k.mtime }));
+      const next = id ? sorter.sortChildren(m, now) : sorter.sortRoots(m, now);
+      if (next.some((k, i) => k.n !== list[i].n)) moved = true;
+      this.lists.set(id, next);
+    }
+    return moved;
+  }
+
+  // The items on show, in order. A date may have become known while the list was being made.
+  show(id, list) {
+    this.lists.set(id, list);
+    this.prune(id, list.map((k) => k.n.id));
+    if (sorter.byDate(sortMode())) this.checkSoon();
+    return list.map((k) => k.n);
+  }
+
+  // Forget what is no longer below id ('' for the whole view).
+  prune(id, kids) {
+    const kept = new Set(kids);
+    const depth = id ? id.split('/').length : 0;
+    const gone = (x) => (id ? x.startsWith(`${id}/`) && !kept.has(x.split('/').slice(0, depth + 1).join('/')) : !kids.some((k) => x === k || x.startsWith(`${k}/`)));
+    for (const x of [...this.watchers.keys()]) if (gone(x)) this.forget(x);
+    for (const x of [...this.collapsed]) if (gone(x)) this.collapsed.delete(x);
+  }
+
+  // Called every few seconds while the view is on show, for changes VS Code did not report.
+  async tick() {
+    if (this.ticking || this.disposed) return;
+    this.ticking = true;
+    try {
+      let changed = false;
+      // One at a time: a dead network drive then holds up one file system thread, not all of them.
+      for (const [key, was] of [...this.marks]) {
+        const mark = await markOf(was.abs, was.dated);
+        if (this.marks.get(key) !== was || mark === was.mark) continue; // redrawn meanwhile, or the same
+        // A clipped file was only written: its date may or may not change the order.
+        const written = key.startsWith('root ') && mark.startsWith('file') && was.mark.startsWith('file');
+        was.mark = mark;
+        if (!written) { changed = true; continue; }
+        for (const k of this.lists.get('') || []) if (k.n.abs === was.abs) k.mtime = Number(mark.slice(4));
+      }
+      // Folders inside clips that are placed by their own date have no mark and no watcher.
+      if (sorter.byDate(sortMode())) for (const k of [...this.lists.values()].flat()) {
+        if (!k.n.dir || k.n.root || this.lookedInto(k.n)) continue;
+        const m = await mtimeOf(k.n.abs);
+        if (m !== undefined) k.mtime = m;
+      }
+      if (this.disposed) return;
+      if (this.reordered() || changed) this.refresh(); // reordered first: it keeps the new order
+      this.poll();
+    } finally { this.ticking = false; }
+  }
+
+  poll() {
+    if (!this.visible() || !sorter.byDate(sortMode())) return;
+    this.newest.poll([...this.lists.values()].flat().filter((k) => this.lookedInto(k.n)).map((k) => k.n.abs));
+  }
+
+  // Is this folder placed by the files inside it? Some names are not worth looking through.
+  lookedInto(n) { return n.dir && newestInside() && (n.root || !isSkipped(path.basename(n.abs))); }
 
   // For sorting by date: a file's own date, a folder's newest file. The latter is looked up in the
   // background; until it is known the folder's own date is used, and the tree is redrawn after.
   async dateOf(n) {
     const own = await mtimeOf(n.abs);
-    if (!n.dir || own === undefined || !newestInside()) return own;
-    if (!n.root && isSkipped(path.basename(n.abs))) return own; // not worth looking through
+    if (own === undefined || !this.lookedInto(n)) return own;
     return this.newest.get(n.abs, own, vscode.workspace.getConfiguration('files', vscode.Uri.file(n.abs)).get('exclude'));
   }
 
@@ -149,23 +263,31 @@ class ClipTree {
       });
     });
     const m = sortMode();
-    if (m === 'clip') return sorter.sortRoots(m, all);
+    const marks = await Promise.all(all.map(async (n) => {
+      const dated = sorter.byDate(m) && !this.lookedInto(n);
+      return [`root ${n.id}`, { abs: n.abs, dated, mark: await markOf(n.abs, dated) }];
+    }));
+    for (const k of [...this.marks.keys()]) if (k.startsWith('root ')) this.marks.delete(k);
+    for (const [k, v] of marks) this.marks.set(k, v);
     const dates = sorter.byDate(m) ? await Promise.all(all.map((n) => this.dateOf(n))) : [];
     const keyed = all.map((n, i) => ({ n, label: n.name || path.basename(n.abs), mtime: dates[i], dir: n.dir, current: n.current }));
-    return sorter.sortRoots(m, keyed).map((k) => k.n);
+    return this.show('', sorter.sortRoots(m, keyed));
   }
 
   async getChildren(node) {
     if (!node) return this.roots();
     this.watch(node);
     const uri = vscode.Uri.file(node.abs);
+    const mark = { abs: node.abs, dated: true, mark: await markOf(node.abs, true) };
+    if (this.watchers.has(node.id)) this.marks.set(`open ${node.id}`, mark);
     const excluded = makeExcluder(vscode.workspace.getConfiguration('files', uri).get('exclude'));
     const entries = (await vscode.workspace.fs.readDirectory(uri)).filter(([n]) => !excluded(n));
     const nodes = entries.map(([n, type]) => ({ id: `${node.id}/${encodeURIComponent(n)}`, store: node.store, clip: node.clip, abs: path.join(node.abs, n), dir: (type & vscode.FileType.Directory) !== 0 }));
     const m = sortMode();
     const dates = sorter.byDate(m) ? await Promise.all(nodes.map((n) => this.dateOf(n))) : [];
     const keyed = nodes.map((n, i) => ({ n, label: path.basename(n.abs), mtime: dates[i], dir: n.dir }));
-    return sorter.sortChildren(m, keyed).map((k) => k.n);
+    const sorted = sorter.sortChildren(m, keyed);
+    return this.watchers.has(node.id) ? this.show(node.id, sorted) : sorted.map((k) => k.n); // collapsed meanwhile
   }
 
   // Needed by TreeView.reveal. Ids follow getChildren: the root's id, then '/name' per level.
@@ -208,7 +330,13 @@ class ClipTree {
 
   // Watches only the expanded levels, non-recursively, so large repositories stay cheap.
   watch(node) {
-    this.unwatch(node);
+    // Kept over redraws: a watcher made anew can miss what happens until it is running. A redraw
+    // still waiting is dropped, since the folder is read after this.
+    const id = ident(node.abs, true);
+    const old = this.watchers.get(node.id);
+    this.collapsed.delete(node.id);
+    if (old && id !== null && old.ident === id) { old.node = node; old.settle(); return; }
+    this.forget(node.id);
     // Changes to a file only matter when sorting by date; checked when the event comes.
     const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(node.abs), '*'));
     let timer = null;
@@ -216,20 +344,35 @@ class ClipTree {
     // By date, a change here also moves this folder among its siblings, so redraw everything.
     const fire = () => {
       if (timer) return;
-      timer = setTimeout(() => { timer = null; this.emitter.fire(sorter.byDate(sortMode()) ? undefined : node); }, 300);
+      timer = setTimeout(() => { timer = null; this.emitter.fire(sorter.byDate(sortMode()) ? undefined : entry.node); }, 300);
     };
     w.onDidCreate((u) => { this.touched(u); fire(); });
     w.onDidDelete((u) => { this.newest.removed(u.fsPath); fire(); });
     w.onDidChange((u) => { if (sorter.byDate(sortMode())) { this.touched(u); fire(); } });
-    this.watchers.set(node.id, { dispose() { clearTimeout(timer); w.dispose(); } });
+    const entry = { node, ident: id, settle() { clearTimeout(timer); timer = null; }, dispose() { clearTimeout(timer); w.dispose(); } }; // node: the one last drawn
+    this.watchers.set(node.id, entry);
   }
 
-  unwatch(node) {
-    const w = this.watchers.get(node.id);
-    if (w) { w.dispose(); this.watchers.delete(node.id); }
+  forget(id) {
+    const w = this.watchers.get(id);
+    if (w) { w.dispose(); this.watchers.delete(id); }
+    this.lists.delete(id);
+    this.marks.delete(`open ${id}`);
   }
+
+  // Collapsed: nothing in it is on show any more, including folders left expanded inside it.
+  unwatch(node) {
+    for (const x of [...this.watchers.keys()]) if (x === node.id || x.startsWith(`${node.id}/`)) this.forget(x);
+    this.collapsed.add(node.id);
+  }
+
+  // VS Code shows a folder expanded again as it was, without asking for its contents.
+  expanded(node) { if (this.collapsed.delete(node.id)) this.emitter.fire(node); }
 
   dispose() {
+    this.disposed = true;
+    clearTimeout(this.checkTimer);
+    this.anyFile.dispose();
     for (const w of [...this.watchers.values(), ...this.storeWatchers]) w.dispose();
     this.watchers.clear();
     this.newest.dispose();
@@ -381,7 +524,12 @@ function parseClips(text) {
 function activate(context) {
   const tree = new ClipTree();
   const view = vscode.window.createTreeView(VIEW, { treeDataProvider: tree, dragAndDropController: tree, canSelectMany: true, showCollapseAll: true });
+  tree.visible = () => view.visible;
   view.onDidCollapseElement((e) => tree.unwatch(e.element));
+  view.onDidExpandElement((e) => tree.expanded(e.element));
+  const tick = () => { if (view.visible) tree.tick().catch((e) => console.error('Clips:', e)); };
+  const ticker = setInterval(tick, POLL_MS);
+  context.subscriptions.push({ dispose() { clearInterval(ticker); } }, view.onDidChangeVisibility(tick));
   context.subscriptions.push(tree, view, vscode.workspace.onDidChangeWorkspaceFolders(() => tree.loadFolders()));
   const showSort = () => { view.description = sortLabels()[sortMode()][1] || undefined; };
   showSort();

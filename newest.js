@@ -13,7 +13,11 @@ const skipper = (exclude) => { const ex = makeExcluder(exclude); return (name) =
 
 const LIMIT_MS = 3000; // per pass, see scan
 const FRESH_MS = 10000; // an answer is reused for this long...
-const COST = 20; // ...or this many times what it took, so routine looks take at most ~5% of the time, in total
+const COST = 20; // ...or this many times what it took: routine looks take at most ~5% of the time in total, and
+// looks at a folder known to have changed ~5% for that folder
+const IDLE_MS = 10000; // with nothing known to have changed, look again after this long...
+const IDLE_COST = 50; // ...or this many times what it took
+const POLL_MS = 5000; // how often poll is called
 const HUNG_MS = 2 * LIMIT_MS + 4000; // scan checks the time only between disk calls; one of them is stuck
 const GRACE_MS = 200;
 const REDRAW_MS = 500; // while more folders are waiting, redraw at most this often
@@ -73,7 +77,7 @@ class Newest {
     if (e.key !== key) Object.assign(e, { key, exclude: JSON.parse(key), skip: skipper(exclude), stale: true, reset: true, at: -Infinity });
     e.own = own;
     if (e.stale) this.look(e);
-    else if (!e.pending && !e.blocked && this.now() >= Math.max(e.at + FRESH_MS, this.restUntil)) this.enqueue(e);
+    else if (!e.pending && !e.blocked && this.now() >= Math.max(e.at + FRESH_MS, e.at + COST * e.cost, this.restUntil)) this.enqueue(e);
     return e.shown = e.value === null ? own : e.value;
   }
 
@@ -99,7 +103,7 @@ class Newest {
     this.busy = true;
     while (this.queue.length) {
       const e = this.queue.shift();
-      const { key, reset } = e;
+      const { key, reset, stale } = e;
       const t = this.now();
       Object.assign(e, { stale: false, reset: false, again: false, seen: null });
       let r;
@@ -114,7 +118,7 @@ class Newest {
       if (e.key !== key) { this.enqueue(e); continue; } // files.exclude changed meanwhile
       e.at = this.now();
       e.cost = Math.min(e.at - t, HUNG_MS); // the computer may have slept meanwhile
-      this.restUntil = Math.max(this.restUntil, e.at) + COST * e.cost;
+      if (!stale) this.restUntil = Math.max(this.restUntil, e.at) + COST * e.cost;
       // Out of time: keep an earlier date that is newer, unless what gave it may be gone.
       e.value = r.partial && !reset ? later(e.value, r.mtime) : r.mtime;
       e.value = later(e.value, e.seen); // written while looking
@@ -174,6 +178,34 @@ class Newest {
 
   // Anything may have changed: look again, but slow folders not more often than usual.
   recheck() { for (const e of this.entries.values()) e.stale = true; }
+
+  // Called now and then with the folders on show, to find changes nobody told us about: files in
+  // folders made several levels at once (VS Code misses the inner ones), network drives, watcher
+  // limits, files.watcherExclude. Oldest answers first; those known to be out of
+  // date go ahead of ones up to a minute older, so nothing waits for ever.
+  poll(dirs) {
+    if (this.busy || this.disposed) return;
+    const now = this.now();
+    const turn = (e) => e.at - (e.stale ? 60000 : 0);
+    const due = dirs.map((d) => this.entries.get(norm(d)))
+      .filter((e) => e && !e.pending && !e.blocked && (e.stale || now >= this.restUntil) && now >= e.at + (e.stale ? COST * e.cost : Math.max(IDLE_MS, IDLE_COST * e.cost)))
+      .sort((a, b) => (turn(a) < turn(b) ? -1 : turn(a) > turn(b) ? 1 : 0));
+    let spent = 0;
+    for (const e of new Set(due)) {
+      if (spent && spent + COST * e.cost > POLL_MS) break;
+      spent += COST * e.cost;
+      this.enqueue(e);
+    }
+  }
+
+  // Too many changes to take in one by one: look through the folders p is in, and no others.
+  flood(p, gone) { for (const e of this.holding(p)) Object.assign(e, { stale: true, reset: e.reset || gone }); }
+
+  // The date known for a folder, or undefined.
+  peek(abs) { const e = this.entries.get(norm(abs)); return e && e.value !== null ? e.value : undefined; }
+
+  // Would a change to p count for any folder asked about?
+  counts(p) { return !this.holding(p).next().done; }
 
   // Look at everything again the next time it is asked for.
   expire() {
@@ -249,4 +281,4 @@ class Scanner {
   dispose() { if (this.worker) this.worker.terminate(); }
 }
 
-module.exports = { scan, isSkipped: (name) => SKIP.has(name), Newest, Scanner };
+module.exports = { POLL_MS, norm, scan, isSkipped: (name) => SKIP.has(name), Newest, Scanner };
